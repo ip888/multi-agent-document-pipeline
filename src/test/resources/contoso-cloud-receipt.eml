@@ -1,0 +1,123 @@
+From: "Contoso Cloud, Inc." <invoice+statements@contoso-cloud.example>
+To: alex.doe@example.com
+Subject: Your receipt from Contoso Cloud, Inc. #4100-2291
+Date: Sat, 05 Sep 2026 14:02:11 +0000
+Message-ID: <receipt-4100-2291@contoso-cloud.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="==contoso_mimepart_0=="
+
+--==contoso_mimepart_0==
+Content-Type: multipart/alternative;
+ boundary="==contoso_mimepart_1=="
+
+--==contoso_mimepart_1==
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Receipt from Contoso Cloud, Inc. #4100-2291
+
+Amount paid: $23.42
+Date paid: September 5, 2026
+Payment method: card ending in 4242
+
+Summary
+Shared CPU VM shared-1x-256mb   720 hrs x $0.002670   $1.92
+Dedicated IPv4 address   1 mo x $2.00   $2.00
+Volume storage   40 GB-mo x $0.15   $6.00
+Outbound data transfer (North America)   120 GB x $0.02   $2.40
+Performance VM performance-2x   100000 sec x $0.000111   $11.10
+Amount paid: $23.42
+
+The invoice and receipt PDFs are attached to this email.
+Questions? Contact billing@contoso-cloud.example
+
+Contoso Cloud, Inc., 1 Sample Plaza, Suite 400, Exampleville, ST 00001
+
+--==contoso_mimepart_1==
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<html><body><h1>Receipt from Contoso Cloud, Inc. #4100-2291</h1><p>Amount pai=
+d: <strong>$23.42</strong><br>Date paid: September 5, 2026<br>Payment method:=
+ card ending in 4242</p><table><tr><td>Shared CPU VM shared-1x-256mb</td><td>=
+720 hrs x $0.002670</td><td>$1.92</td></tr><tr><td>Dedicated IPv4 address</td=
+><td>1 mo x $2.00</td><td>$2.00</td></tr><tr><td>Volume storage</td><td>40 GB=
+-mo x $0.15</td><td>$6.00</td></tr><tr><td>Outbound data transfer (North Amer=
+ica)</td><td>120 GB x $0.02</td><td>$2.40</td></tr><tr><td>Performance VM per=
+formance-2x</td><td>100000 sec x $0.000111</td><td>$11.10</td></tr><tr><td co=
+lspan=3D"2">Amount paid</td><td>$23.42</td></tr></table><p>The invoice and re=
+ceipt PDFs are attached to this email.</p><p>Questions? Contact billing@conto=
+so-cloud.example</p></body></html>
+
+--==contoso_mimepart_1==--
+
+--==contoso_mimepart_0==
+Content-Type: application/pdf
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="Invoice-CC8F3K2Q-0008.pdf"
+MIME-Version: 1.0
+
+JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2Jq
+CjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2Jq
+CjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIg
+ODQyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA1IDAgUiA+PiA+PiAvQ29udGVudHMgNCAw
+IFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCA5MzEgPj4Kc3RyZWFtCkJUCi9GMSAxMCBU
+ZgoxNCBUTAo1MCA3OTAgVGQKKEludm9pY2UgQ0M4RjNLMlEtMDAwOCkgVGogVCoKKCkgVGogVCoK
+KENvbnRvc28gQ2xvdWQsIEluYy4pIFRqIFQqCigxIFNhbXBsZSBQbGF6YSwgU3VpdGUgNDAwKSBU
+aiBUKgooRXhhbXBsZXZpbGxlLCBTVCAwMDAwMSkgVGogVCoKKCkgVGogVCoKKEJpbGwgdG86KSBU
+aiBUKgooQWxleCBEb2UpIFRqIFQqCihFeGFtcGxlIExhYnMgTExDKSBUaiBUKgooMTAwIEV4YW1w
+bGUgU3RyZWV0LCBTcHJpbmdmaWVsZCwgU1QgMDAwMDApIFRqIFQqCihhbGV4LmRvZUBleGFtcGxl
+LmNvbSkgVGogVCoKKCkgVGogVCoKKEludm9pY2UgZGF0ZTogU2VwdGVtYmVyIDUsIDIwMjYpIFRq
+IFQqCihEdWUgZGF0ZTogU2VwdGVtYmVyIDUsIDIwMjYpIFRqIFQqCihCaWxsaW5nIHBlcmlvZDog
+QXVndXN0IDEgLSBBdWd1c3QgMzEsIDIwMjYpIFRqIFQqCigpIFRqIFQqCihEZXNjcmlwdGlvbiAg
+IFF0eSB4IFVuaXQgcHJpY2UgICBBbW91bnQpIFRqIFQqCihTaGFyZWQgQ1BVIFZNIHNoYXJlZC0x
+eC0yNTZtYiAgIDcyMCBocnMgeCAkMC4wMDI2NzAgICAkMS45MikgVGogVCoKKERlZGljYXRlZCBJ
+UHY0IGFkZHJlc3MgICAxIG1vIHggJDIuMDAgICAkMi4wMCkgVGogVCoKKFZvbHVtZSBzdG9yYWdl
+ICAgNDAgR0ItbW8geCAkMC4xNSAgICQ2LjAwKSBUaiBUKgooT3V0Ym91bmQgZGF0YSB0cmFuc2Zl
+ciBcKE5vcnRoIEFtZXJpY2FcKSAgIDEyMCBHQiB4ICQwLjAyICAgJDIuNDApIFRqIFQqCihQZXJm
+b3JtYW5jZSBWTSBwZXJmb3JtYW5jZS0yeCAgIDEwMDAwMCBzZWMgeCAkMC4wMDAxMTEgICAkMTEu
+MTApIFRqIFQqCigpIFRqIFQqCihTdWJ0b3RhbDogJDIzLjQyKSBUaiBUKgooVGF4OiAkMC4wMCkg
+VGogVCoKKFRvdGFsOiAkMjMuNDIgVVNEKSBUaiBUKgooQW1vdW50IGR1ZTogJDIzLjQyIFVTRCkg
+VGogVCoKRVQKZW5kc3RyZWFtCmVuZG9iago1IDAgb2JqCjw8IC9UeXBlIC9Gb250IC9TdWJ0eXBl
+IC9UeXBlMSAvQmFzZUZvbnQgL0hlbHZldGljYSAvRW5jb2RpbmcgL1dpbkFuc2lFbmNvZGluZyA+
+PgplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4g
+CjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQxIDAwMDAw
+IG4gCjAwMDAwMDEyMjMgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+
+CnN0YXJ0eHJlZgoxMzIwCiUlRU9GCg==
+
+--==contoso_mimepart_0==
+Content-Type: application/pdf
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="Receipt-4100-2291.pdf"
+MIME-Version: 1.0
+
+JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2Jq
+CjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2Jq
+CjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIg
+ODQyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA1IDAgUiA+PiA+PiAvQ29udGVudHMgNCAw
+IFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCA5MzQgPj4Kc3RyZWFtCkJUCi9GMSAxMCBU
+ZgoxNCBUTAo1MCA3OTAgVGQKKFJlY2VpcHQgIzQxMDAtMjI5MSkgVGogVCoKKCkgVGogVCoKKENv
+bnRvc28gQ2xvdWQsIEluYy4pIFRqIFQqCigxIFNhbXBsZSBQbGF6YSwgU3VpdGUgNDAwKSBUaiBU
+KgooRXhhbXBsZXZpbGxlLCBTVCAwMDAwMSkgVGogVCoKKCkgVGogVCoKKEJpbGwgdG86KSBUaiBU
+KgooQWxleCBEb2UpIFRqIFQqCihFeGFtcGxlIExhYnMgTExDKSBUaiBUKgooMTAwIEV4YW1wbGUg
+U3RyZWV0LCBTcHJpbmdmaWVsZCwgU1QgMDAwMDApIFRqIFQqCihhbGV4LmRvZUBleGFtcGxlLmNv
+bSkgVGogVCoKKCkgVGogVCoKKEludm9pY2UgbnVtYmVyOiBDQzhGM0syUS0wMDA4KSBUaiBUKgoo
+RGF0ZSBwYWlkOiBTZXB0ZW1iZXIgNSwgMjAyNikgVGogVCoKKFBheW1lbnQgbWV0aG9kOiBjYXJk
+IGVuZGluZyBpbiA0MjQyKSBUaiBUKgooKSBUaiBUKgooRGVzY3JpcHRpb24gICBRdHkgeCBVbml0
+IHByaWNlICAgQW1vdW50KSBUaiBUKgooU2hhcmVkIENQVSBWTSBzaGFyZWQtMXgtMjU2bWIgICA3
+MjAgaHJzIHggJDAuMDAyNjcwICAgJDEuOTIpIFRqIFQqCihEZWRpY2F0ZWQgSVB2NCBhZGRyZXNz
+ICAgMSBtbyB4ICQyLjAwICAgJDIuMDApIFRqIFQqCihWb2x1bWUgc3RvcmFnZSAgIDQwIEdCLW1v
+IHggJDAuMTUgICAkNi4wMCkgVGogVCoKKE91dGJvdW5kIGRhdGEgdHJhbnNmZXIgXChOb3J0aCBB
+bWVyaWNhXCkgICAxMjAgR0IgeCAkMC4wMiAgICQyLjQwKSBUaiBUKgooUGVyZm9ybWFuY2UgVk0g
+cGVyZm9ybWFuY2UtMnggICAxMDAwMDAgc2VjIHggJDAuMDAwMTExICAgJDExLjEwKSBUaiBUKgoo
+KSBUaiBUKgooVG90YWw6ICQyMy40MiBVU0QpIFRqIFQqCihBbW91bnQgcGFpZDogJDIzLjQyIFVT
+RCkgVGogVCoKKFF1ZXN0aW9ucz8gQ29udGFjdCBiaWxsaW5nQGNvbnRvc28tY2xvdWQuZXhhbXBs
+ZSkgVGogVCoKRVQKZW5kc3RyZWFtCmVuZG9iago1IDAgb2JqCjw8IC9UeXBlIC9Gb250IC9TdWJ0
+eXBlIC9UeXBlMSAvQmFzZUZvbnQgL0hlbHZldGljYSAvRW5jb2RpbmcgL1dpbkFuc2lFbmNvZGlu
+ZyA+PgplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAw
+IG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQxIDAw
+MDAwIG4gCjAwMDAwMDEyMjYgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBS
+ID4+CnN0YXJ0eHJlZgoxMzIzCiUlRU9GCg==
+
+--==contoso_mimepart_0==--
