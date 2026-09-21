@@ -2,45 +2,40 @@ package com.example;
 
 import java.util.List;
 
+import org.springframework.ai.document.Document;
+import org.springframework.stereotype.Service;
+import org.springframework.ai.vectorstore.SearchRequest;
+import org.springframework.ai.vectorstore.VectorStore;
+
 import java.util.ArrayList;
+import java.util.HashMap;
 
-import dev.langchain4j.data.document.Metadata;
-import dev.langchain4j.data.embedding.Embedding;
-import dev.langchain4j.data.segment.TextSegment;
-import dev.langchain4j.model.embedding.EmbeddingModel;
-import dev.langchain4j.model.ollama.OllamaEmbeddingModel;
-import dev.langchain4j.store.embedding.EmbeddingMatch;
-import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
-import dev.langchain4j.store.embedding.inmemory.InMemoryEmbeddingStore;
-
+@Service
 public class DocumentIndex {
-    private final EmbeddingModel embeddingModel;
-    private final InMemoryEmbeddingStore<TextSegment> embeddingStore;
 
-    public DocumentIndex() {
-        this.embeddingModel = OllamaEmbeddingModel.builder()
-                .baseUrl("http://localhost:11434") // Replace with actual base URL
-                .modelName("nomic-embed-text") // Replace with actual model name
-                .build();
-        this.embeddingStore = new InMemoryEmbeddingStore<>(); // Replace with actual initialization
+    private final VectorStore vectorStore;
+
+    public DocumentIndex(VectorStore vectorStore) {
+        this.vectorStore = vectorStore;
     }
 
     public void index(List<DocumentRecord> chunks) {
-        List<TextSegment> textSegments = new ArrayList<>();
+        List<Document> documents = new ArrayList<>();
         for (DocumentRecord chunk : chunks) {
-            TextSegment textSegment = TextSegment.from(chunk.content(), Metadata.from(chunk.metadata()));
-            textSegments.add(textSegment);
+            Document document = Document.builder()
+                    .id(chunk.id())
+                    .text(chunk.content())
+                    .metadata(new HashMap<String, Object>(chunk.metadata()))
+                    .build();
+            documents.add(document);
         }
-        List<Embedding> embeddings = embeddingModel.embedAll(textSegments).content();
-        embeddingStore.addAll(embeddings, textSegments);
+        vectorStore.add(documents);
     }
 
-    public List<EmbeddingMatch<TextSegment>> search(String query, int maxResults) {
-        Embedding queryEmbedding = embeddingModel.embed(query).content();
-        EmbeddingSearchRequest request = EmbeddingSearchRequest.builder()
-                .queryEmbedding(queryEmbedding)
-                .maxResults(maxResults)
-                .build();
-        return embeddingStore.search(request).matches();
+    public List<Document> search(String query, int maxResults) {
+        return vectorStore.similaritySearch(SearchRequest.builder()
+                .query(query)
+                .topK(maxResults)
+                .build());
     }
 }
