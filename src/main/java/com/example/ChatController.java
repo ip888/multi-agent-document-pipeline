@@ -1,5 +1,7 @@
 package com.example;
 
+import java.util.UUID;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
@@ -7,10 +9,10 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/chat")
 public class ChatController {
 
-    public record ChatRequest(String message) {
+    public record ChatRequest(String conversationId, String message) {
     }
 
-    public record ChatResponse(String answer) {
+    public record ChatResponse(String conversationId, String answer) {
     }
 
     private final ChatService chatService;
@@ -24,8 +26,12 @@ public class ChatController {
         if (request.message() == null || request.message().isBlank()) {
             throw new IllegalArgumentException("message must not be empty");
         }
-        String answer = chatService.ask(request.message());
-        return new ChatResponse(answer);
+        String conversationId = request.conversationId();
+        if (conversationId == null || conversationId.isBlank()) {
+            conversationId = UUID.randomUUID().toString();
+        }
+        String answer = chatService.ask(conversationId, request.message());
+        return new ChatResponse(conversationId, answer);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
