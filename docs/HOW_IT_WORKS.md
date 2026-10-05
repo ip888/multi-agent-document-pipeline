@@ -54,14 +54,36 @@ ID чанка не случайный. Это UUID, вычисленный из 
 
 ## Фаза вопроса: `/api/chat`
 
-`ChatService` собирает `ChatClient` с двумя advisor'ами. Advisor — это перехватчик вокруг каждого запроса к модели:
+`ChatService` собирает `ChatClient` с тремя advisor'ами. Advisor — это перехватчик вокруг каждого запроса к модели:
 
-- **`QuestionAnswerAdvisor`** делает RAG. Считает эмбеддинг вопроса, берёт из pgvector top-4 чанка и дописывает их в промпт вместе с инструкцией «отвечай только по контексту».
+- **`MessageChatMemoryAdvisor`** отвечает за память диалога. Перед вызовом модели подставляет историю диалога по `conversationId`, после вызова сохраняет новую пару вопрос/ответ. История хранится в Postgres, в таблице `spring_ai_chat_memory` (стартер `spring-ai-starter-model-chat-memory-repository-jdbc`). Поэтому она переживает перезапуск, а в промпт попадают последние 20 сообщений.
+- **`QuestionAnswerAdvisor`** делает RAG. Считает эмбеддинг вопроса, берёт из pgvector top-4 чанка и дописывает их в промпт. Шаблон промпта свой (`RAG_TEMPLATE`), потому что стандартный велит отказываться, если ответа нет в документах. Из-за этого модель не отвечала на вопросы о самом диалоге («что я спрашивал первым?»).
 - **`SimpleLoggerAdvisor`** пишет в лог полный запрос к модели (с подставленным контекстом) и ответ. Работает, только если включён DEBUG: `logging.level.org.springframework.ai.chat.client.advisor=DEBUG`.
 
 ```bash
 curl -s -X POST http://localhost:8080/api/chat -H 'Content-Type: application/json' -d '{"message":"How much did I pay Contoso Cloud and what is the receipt number?"}'
 ```
+
+### Диалог и стриминг
+
+`conversationId` выдаёт сервер. В первом запросе его не передают, в ответе он приходит. Дальше клиент отправляет его обратно с каждым запросом.
+
+```bash
+# обычный ответ: JSON {"conversationId": "...", "answer": "..."}
+curl -s -X POST http://localhost:8080/api/chat -H 'Content-Type: application/json' -d '{"message":"How much did I pay Contoso Cloud?"}'
+curl -s -X POST http://localhost:8080/api/chat -H 'Content-Type: application/json' -d '{"conversationId":"<id>","message":"What was the first question I asked you?"}'
+
+# стриминг (SSE): id приходит в заголовке X-Conversation-Id, токены — строками data:{"text":"..."}
+curl -N -i -X POST http://localhost:8080/api/chat/stream -H 'Content-Type: application/json' -d '{"message":"How much did I pay Contoso Cloud?"}'
+```
+
+Почему куски стрима обёрнуты в JSON: по стандарту SSE клиент удаляет один пробел после `data:`. Пробелы между словами модель присылает в начале токена (`" on"`), и без JSON браузер склеил бы слова.
+
+Если модель однажды ответила «не могу», этот ответ остаётся в истории, и дальше модель его повторяет. Такой диалог проще начать заново, без `conversationId`.
+
+### Модель `qwen3.5:4b`: режим рассуждений выключен
+
+`spring.ai.ollama.chat.think=false`. По умолчанию qwen сначала долго «думает». Контекстное окно Ollama — 4096 токенов, и рассуждения съедали его целиком: ответ приходил пустым (`"answer":""`).
 
 ### Как разбирать плохой ответ
 
