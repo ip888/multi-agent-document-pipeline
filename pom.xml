@@ -109,6 +109,11 @@
       <artifactId>langchain4j-community-mcp-server</artifactId>
       <version>1.20.0-beta30</version>
     </dependency>
+    <dependency>
+      <groupId>org.springframework.ai</groupId>
+      <artifactId>spring-ai-vector-store-advisor</artifactId>
+    </dependency>
+
 
   </dependencies>
 
