@@ -3,7 +3,11 @@ package com.example;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+
+import reactor.core.publisher.Flux;
 
 @RestController
 @RequestMapping("/api/chat")
@@ -26,12 +30,17 @@ public class ChatController {
         if (request.message() == null || request.message().isBlank()) {
             throw new IllegalArgumentException("message must not be empty");
         }
-        String conversationId = request.conversationId();
-        if (conversationId == null || conversationId.isBlank()) {
-            conversationId = UUID.randomUUID().toString();
-        }
+        String conversationId = resolveConversationId(request);
         String answer = chatService.ask(conversationId, request.message());
         return new ChatResponse(conversationId, answer);
+    }
+
+    @PostMapping(path = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public ResponseEntity<Flux<String>> chatStream(@RequestBody ChatRequest request) {
+        String conversationId = resolveConversationId(request);
+        return ResponseEntity.ok()
+                .header("X-Conversation-Id", conversationId)
+                .body(chatService.askStream(conversationId, request.message()));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
@@ -39,4 +48,13 @@ public class ChatController {
     public String handleIllegalArgumentBadRequest(IllegalArgumentException ex) {
         return ex.getMessage();
     }
+
+    private String resolveConversationId(ChatRequest request) {
+        if (request.message() == null || request.message().isBlank()) {
+            throw new IllegalArgumentException("message must not be empty");
+        }
+        String id = request.conversationId();
+        return (id == null || id.isBlank()) ? UUID.randomUUID().toString() : id;
+    }
+
 }

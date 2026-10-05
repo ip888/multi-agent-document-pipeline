@@ -9,6 +9,8 @@ import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.stereotype.Service;
 
+import reactor.core.publisher.Flux;
+
 @Service
 public class ChatService {
 
@@ -45,4 +47,13 @@ public class ChatService {
                 .call()
                 .content();
     }
+
+    public Flux<String> askStream(String conversationId, String question) {
+        return chatClient.prompt()
+                .user(question)
+                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
+                .stream()
+                .content();
+    }
+
 }
