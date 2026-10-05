@@ -57,7 +57,15 @@ public class ChatController {
             throw new IllegalArgumentException("message must not be empty");
         }
         String id = request.conversationId();
-        return (id == null || id.isBlank()) ? UUID.randomUUID().toString() : id;
+        if (id == null || id.isBlank()) {
+            return UUID.randomUUID().toString();
+        }
+        try {
+            return UUID.fromString(id).toString();
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("conversationId must be a UUID");
+        }
+
     }
 
 }
