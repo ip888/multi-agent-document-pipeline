@@ -19,6 +19,9 @@ public class ChatController {
     public record ChatResponse(String conversationId, String answer) {
     }
 
+    public record ChatChunk(String text) {
+    }
+
     private final ChatService chatService;
 
     public ChatController(ChatService chatService) {
@@ -36,11 +39,11 @@ public class ChatController {
     }
 
     @PostMapping(path = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public ResponseEntity<Flux<String>> chatStream(@RequestBody ChatRequest request) {
+    public ResponseEntity<Flux<ChatChunk>> chatStream(@RequestBody ChatRequest request) {
         String conversationId = resolveConversationId(request);
         return ResponseEntity.ok()
                 .header("X-Conversation-Id", conversationId)
-                .body(chatService.askStream(conversationId, request.message()));
+                .body(chatService.askStream(conversationId, request.message()).map(ChatChunk::new));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
