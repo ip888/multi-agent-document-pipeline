@@ -1,5 +1,6 @@
 package com.example;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -25,20 +26,20 @@ public class TextChunker {
             Map<String, String> chunkMetadata = new HashMap<>(record.metadata());
             chunkMetadata.put("sourceId", record.id());
             chunkMetadata.put("chunkIndex", String.valueOf(chunkIndex));
-            chunkIndex++;
             chunks.add(new DocumentRecord(
-                    UUID.randomUUID().toString(),
+                    UUID.nameUUIDFromBytes((record.sourceName() + "|" + record.title() + "|" + chunkIndex)
+                            .getBytes(StandardCharsets.UTF_8)).toString(),
                     record.sourceType(),
                     record.sourceName(),
                     record.title(),
                     chunk,
                     chunkMetadata));
+            chunkIndex++;
             if (end == text.length()) {
                 break;
             }
             start = end - overlap;
         }
-
         return chunks;
     }
 }
