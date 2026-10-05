@@ -8,6 +8,8 @@
 | **Vanilla** (без фреймворков) | тег `vanilla-java` | `DocumentIndex` на LangChain4j + `InMemoryEmbeddingStore`, `RagChatbot` (CLI), STDIO MCP-сервер, всё создаётся через `new` |
 | **Spring** (актуальная) | ветка `main` | Spring Boot + Spring AI, бины, `VectorStore` (pgvector), REST, MCP через `@McpTool` |
 
+Как всё устроено внутри: зачем загружать документы, зачем при загрузке нужна Ollama, что лежит в pgvector. См. [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
+
 ## Переключение между версиями
 
 Перед любым переключением рабочее дерево должно быть чистым:

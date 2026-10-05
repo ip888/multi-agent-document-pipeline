@@ -1,0 +1,88 @@
+# How it works
+
+Как устроен RAG в Spring-версии (`main`): зачем загружать документы, зачем при этом нужна Ollama и что лежит в базе.
+
+## Идея: RAG в двух фазах
+
+LLM ничего не знает про наши письма и PDF. Отдавать ей все документы целиком в каждом запросе нельзя: контекстное окно ограничено, а запрос получится медленным и дорогим. Поэтому работа делится на две фазы:
+
+| Фаза | Когда | Что происходит |
+|---|---|---|
+| **Индексация** (`POST /api/documents/ingest`) | один раз на документ | документ режется на чанки → для каждого чанка считается эмбеддинг → чанк вместе с вектором сохраняется в pgvector |
+| **Вопрос** (`POST /api/chat`, *шаг 4, в работе*) | на каждый вопрос | для вопроса считается эмбеддинг → pgvector находит top-K ближайших чанков → чат-модель получает вопрос и эти чанки, отвечает по ним |
+
+Дорогая работа (векторы для всех документов) делается заранее и сохраняется. Во время вопроса считается только один вектор и выполняется быстрый поиск по индексу.
+
+## Две модели Ollama, у каждой своя задача
+
+```properties
+spring.ai.ollama.chat.options.model=llama3.2:1b            # генерирует ответы (фаза «вопрос»)
+spring.ai.ollama.embedding.options.model=nomic-embed-text  # превращает текст в вектор (обе фазы)
+```
+
+- **`nomic-embed-text`** — модель эмбеддингов, ~274 MB. Ничего не генерирует. Превращает текст в вектор из 768 чисел. У текстов с близким смыслом векторы близки, даже если слова разные: «сколько я заплатил» окажется рядом с «Amount paid: $5.00».
+- **`llama3.2:1b`** — чат-модель. Нужна только при ответе на вопрос.
+
+**Поэтому при загрузке документов Ollama должна быть запущена.** `vectorStore.add(...)` сам вызывает модель эмбеддингов для каждого чанка. Если Ollama не запущена, `/ingest` вернёт 500, а в логе будет `Connection refused` на `localhost:11434`.
+
+## Конвейер загрузки
+
+```
+.eml / .pdf  (multipart upload)
+   │  DocumentController            POST /api/documents/ingest; 400, если тип файла не поддерживается
+   ▼
+IngestionService                    выбирает парсер по расширению файла
+   │  EmailDocumentParser           тело письма + вложения (.pdf, .xlsx) → по DocumentRecord на каждое
+   │  PdfDocumentParser             весь текст PDF → один DocumentRecord
+   ▼
+TextChunker                         куски по 500 символов с перекрытием 50
+   ▼
+DocumentIndex → VectorStore.add()   эмбеддинг каждого чанка через nomic-embed-text
+   ▼
+Postgres, таблица vector_store      id, content, metadata (jsonb), embedding vector(768)
+```
+
+Эндпоинт возвращает число чанков. Пример: письмо с квитанцией Contoso Cloud (тело + 2 PDF) даёт 17 чанков.
+
+### Зачем перекрытие при нарезке
+Предложение, которое попало на границу двух чанков, целиком окажется хотя бы в одном из них. Поиск не потеряет смысл на стыке.
+
+### Почему повторная загрузка не создаёт дубли
+ID чанка не случайный. Это UUID, вычисленный из `sourceName | title | chunkIndex` (`UUID.nameUUIDFromBytes`). Тот же файл даёт те же ID, и pgvector перезаписывает строки (upsert) вместо добавления новых. Проверка: загрузите файл дважды, `count(*)` не изменится.
+
+## Что лежит в базе
+
+База `llm_caller`, таблица `vector_store`. Её создаёт Spring AI при старте (`spring.ai.vectorstore.pgvector.initialize-schema=true`). Размерность вектора `768` должна совпадать с моделью эмбеддингов. Если сменить модель, нужно изменить `dimensions` и переиндексировать все документы.
+
+```bash
+psql -d llm_caller -c "select count(*) from vector_store;"
+psql -d llm_caller -c "select id, left(content, 60), metadata->>'chunkIndex' as idx, vector_dims(embedding) from vector_store limit 5;"
+```
+
+## Как проверить руками
+
+```bash
+ollama serve                 # или открыть приложение Ollama
+ollama list                  # должны быть nomic-embed-text и llama3.2:1b
+mvn spring-boot:run
+
+# в другом терминале:
+curl -F 'file=@"src/test/resources/contoso-cloud-receipt.eml"' http://localhost:8080/api/documents/ingest
+curl -i -F "file=@pom.xml" http://localhost:8080/api/documents/ingest
+```
+
+Вторая команда должна вернуть 400.
+
+Подводные камни shell и curl:
+- В интерактивном zsh `#` в конце строки **не** считается комментарием, а уходит в команду как аргумент.
+- В `-F` curl считает запятую в имени файла разделителем нескольких файлов. Имя с запятой или пробелами берите в двойные кавычки внутри одинарных: `-F 'file=@"name, with comma.eml"'`.
+
+## Отличие от vanilla-версии (тег `vanilla-java`)
+
+Механика та же, что в Vanilla-версии. Отличия:
+
+| | Vanilla | Spring (`main`) |
+|---|---|---|
+| Хранилище векторов | LangChain4j `InMemoryEmbeddingStore`, пропадает при перезапуске | pgvector в Postgres, хранится постоянно |
+| Эмбеддинги | вызов Ollama вручную через LangChain4j | Spring AI `VectorStore` вызывает `EmbeddingModel` сам |
+| Вход | CLI `RagChatbot` | REST-эндпоинты |
