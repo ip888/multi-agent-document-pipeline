@@ -4,7 +4,7 @@
 Существует в двух версиях, обе живут в одном git-репозитории.
 
 | Версия | Где лежит | Что внутри |
-|---|---|---|
+| --- | --- | --- |
 | **Vanilla** (без фреймворков) | тег `vanilla-java` | `DocumentIndex` на LangChain4j + `InMemoryEmbeddingStore`, `RagChatbot` (CLI), STDIO MCP-сервер, всё создаётся через `new` |
 | **Spring** (актуальная) | ветка `main` | Spring Boot + Spring AI, бины, `VectorStore` (pgvector), REST, MCP через `@McpTool` |
 
@@ -17,6 +17,7 @@
 ```bash
 git status --short          # пусто = можно переключаться
 ```
+
 Если есть незакоммиченные изменения — либо `git commit`, либо `git stash` (вернуть: `git stash pop`).
 
 ### Посмотреть Vanilla-версию

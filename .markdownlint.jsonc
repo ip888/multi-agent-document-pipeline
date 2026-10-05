@@ -1,0 +1,4 @@
+{
+  // Long lines are fine: tables, URLs and Russian prose do not wrap well at 80 chars
+  "MD013": false
+}
