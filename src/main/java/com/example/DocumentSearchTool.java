@@ -17,7 +17,7 @@ public class DocumentSearchTool {
     }
 
     @McpTool(name = "search_documents", description = "Search the user's indexed documents (emails, PDFs, attachments) "
-            + "and return the most relevant text chunks for a natural-language query")
+            + "and return the most relevant text chunks for a natural-language query", annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false))
     public String searchDocuments(
             @McpToolParam(description = "Natural-language search query", required = true) String query) {
         return documentIndex.search(query, 4).stream()
