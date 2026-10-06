@@ -1,73 +1,74 @@
 # llm-caller
 
-Учебный проект по Java AI Roadmap: RAG-чатбот, парсеры документов (Excel / Email / PDF), MCP-сервер.
-Существует в двух версиях, обе живут в одном git-репозитории.
+A learning project following the Java AI Roadmap: a RAG chatbot, document parsers (Excel / Email / PDF), and an MCP server.
+It exists in two versions, both living in the same git repository.
 
-| Версия | Где лежит | Что внутри |
+| Version | Where | What's inside |
 | --- | --- | --- |
-| **Vanilla** (без фреймворков) | тег `vanilla-java` | `DocumentIndex` на LangChain4j + `InMemoryEmbeddingStore`, `RagChatbot` (CLI), STDIO MCP-сервер, всё создаётся через `new` |
-| **Spring** (актуальная) | ветка `main` | Spring Boot + Spring AI, бины, `VectorStore` (pgvector), REST, MCP через `@McpTool` |
+| **Vanilla** (no frameworks) | tag `vanilla-java` | `DocumentIndex` on LangChain4j + `InMemoryEmbeddingStore`, `RagChatbot` (CLI), STDIO MCP server, everything wired with `new` |
+| **Spring** (current) | branch `main` | Spring Boot + Spring AI, beans, `VectorStore` (pgvector), REST, MCP via `@McpTool` |
 
-Как всё устроено внутри: зачем загружать документы, зачем при загрузке нужна Ollama, что лежит в pgvector. См. [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
+How it all works inside (why documents are ingested, why Ollama is needed for ingestion, what's stored in pgvector, how the MCP server is called): see [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
 
-## Переключение между версиями
+## Switching between versions
 
-Перед любым переключением рабочее дерево должно быть чистым:
-
-```bash
-git status --short          # пусто = можно переключаться
-```
-
-Если есть незакоммиченные изменения — либо `git commit`, либо `git stash` (вернуть: `git stash pop`).
-
-### Посмотреть Vanilla-версию
+The working tree must be clean before any switch:
 
 ```bash
-git switch --detach vanilla-java    # рабочее дерево = состояние тега (read-only просмотр)
-mvn clean test                      # собрать и проверить
+git status --short          # empty = safe to switch
 ```
 
-### Вернуться к Spring-версии
+If there are uncommitted changes, either `git commit` or `git stash` them (restore with `git stash pop`).
+
+### View the vanilla version
+
+```bash
+git switch --detach vanilla-java    # working tree = the tag's state (read-only browsing)
+mvn clean test                      # build and verify
+```
+
+### Back to the Spring version
 
 ```bash
 git switch main
 ```
 
-### Обе версии одновременно, в двух папках
+### Both versions at once, in two directories
 
-Удобно, чтобы сравнивать код в IDE, ничего не переключая:
-
-```bash
-git worktree add ../llm-caller-vanilla vanilla-java   # создать вторую папку с vanilla-версией
-git worktree list                                     # показать все рабочие папки
-git worktree remove ../llm-caller-vanilla             # убрать, когда не нужна (коммиты не теряются)
-```
-
-### Взять один файл из другой версии, ничего не переключая
+Handy for comparing code in the IDE without switching anything:
 
 ```bash
-git show vanilla-java:src/main/java/com/example/DocumentIndex.java    # вывести в терминал
-git restore --source=vanilla-java -- src/main/java/com/example/RagChatbot.java   # положить в текущее дерево
+git worktree add ../llm-caller-vanilla vanilla-java   # create a second directory with the vanilla version
+git worktree list                                     # list all working directories
+git worktree remove ../llm-caller-vanilla             # remove it when no longer needed (no commits are lost)
 ```
 
-### Сравнить версии
+### Take a single file from the other version without switching
 
 ```bash
-git diff vanilla-java --stat                                # список изменённых файлов
-git diff vanilla-java -- src/main/java/com/example/DocumentIndex.java   # один файл
+git show vanilla-java:src/main/java/com/example/DocumentIndex.java    # print to the terminal
+git restore --source=vanilla-java -- src/main/java/com/example/RagChatbot.java   # put it into the current tree
 ```
 
-## Если хочется поправить Vanilla-версию
+### Compare versions
 
-`git switch --detach` — режим просмотра: коммиты, сделанные в нём, легко потерять. Для правок заведите ветку:
+```bash
+git diff vanilla-java --stat                                # list of changed files
+git diff vanilla-java -- src/main/java/com/example/DocumentIndex.java   # a single file
+```
+
+## Making changes to the vanilla version
+
+`git switch --detach` is a browsing mode: commits made in it are easy to lose. Create a branch for changes:
 
 ```bash
 git switch -c vanilla-fixes vanilla-java
 ```
 
-## Запуск
+## Running
 
 ```bash
-mvn clean test                # тесты
-mvn spring-boot:run           # Spring-версия (нужен Postgres + Ollama, см. application.properties)
+mvn clean test                # tests
+mvn spring-boot:run           # Spring version (needs Postgres + Ollama, see application.properties)
+claude                        # Claude Code from the repo root picks up the MCP server from .mcp.json
 ```

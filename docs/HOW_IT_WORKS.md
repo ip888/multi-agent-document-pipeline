@@ -1,186 +1,187 @@
 # How it works
 
-Как устроен RAG в Spring-версии (`main`): зачем загружать документы, зачем при этом нужна Ollama и что лежит в базе.
+How RAG works in the Spring version (`main`): why documents have to be ingested, why Ollama is needed for that, and what ends up in the database.
 
-## Идея: RAG в двух фазах
+## The idea: RAG in two phases
 
-LLM ничего не знает про наши письма и PDF. Отдавать ей все документы целиком в каждом запросе нельзя: контекстное окно ограничено, а запрос получится медленным и дорогим. Поэтому работа делится на две фазы:
+The LLM knows nothing about our emails and PDFs. Sending it every document in full with each request is not an option: the context window is limited, and the request would be slow and expensive. So the work is split into two phases:
 
-| Фаза | Когда | Что происходит |
+| Phase | When | What happens |
 | --- | --- | --- |
-| **Индексация** (`POST /api/documents/ingest`) | один раз на документ | документ режется на чанки → для каждого чанка считается эмбеддинг → чанк вместе с вектором сохраняется в pgvector |
-| **Вопрос** (`POST /api/chat`) | на каждый вопрос | для вопроса считается эмбеддинг → pgvector находит top-K ближайших чанков → чат-модель получает вопрос и эти чанки, отвечает по ним |
+| **Indexing** (`POST /api/documents/ingest`) | once per document | the document is split into chunks → an embedding is computed for each chunk → the chunk and its vector are stored in pgvector |
+| **Question** (`POST /api/chat`) | on every question | an embedding is computed for the question → pgvector finds the top-K nearest chunks → the chat model gets the question plus those chunks and answers from them |
 
-Дорогая работа (векторы для всех документов) делается заранее и сохраняется. Во время вопроса считается только один вектор и выполняется быстрый поиск по индексу.
+The expensive work (vectors for all documents) is done ahead of time and stored. At question time only one vector is computed, followed by a fast index lookup.
 
-## Две модели Ollama, у каждой своя задача
+## Two Ollama models, each with its own job
 
 ```properties
-spring.ai.ollama.chat.options.model=qwen3.5:4b             # генерирует ответы (фаза «вопрос»)
-spring.ai.ollama.embedding.options.model=nomic-embed-text  # превращает текст в вектор (обе фазы)
+spring.ai.ollama.chat.model=qwen3.5:4b             # generates answers (question phase)
+spring.ai.ollama.embedding.model=nomic-embed-text  # turns text into a vector (both phases)
 ```
 
-- **`nomic-embed-text`** — модель эмбеддингов, ~274 MB. Ничего не генерирует. Превращает текст в вектор из 768 чисел. У текстов с близким смыслом векторы близки, даже если слова разные: «сколько я заплатил» окажется рядом с «Amount paid: $5.00».
-- **`qwen3.5:4b`** — чат-модель. Нужна только при ответе на вопрос. Начинали с `llama3.2:1b`, но 1B-модель отказывалась отвечать («I can't answer»), хотя нужные чанки были в контексте. 4B-модель отвечает правильно, но медленнее.
+- **`nomic-embed-text`** is the embedding model, ~274 MB. It generates nothing; it turns text into a vector of 768 numbers. Texts with similar meaning get nearby vectors even when the words differ: "how much did I pay" lands close to "Amount paid: $5.00".
+- **`qwen3.5:4b`** is the chat model. It is only needed to answer questions. We started with `llama3.2:1b`, but the 1B model refused to answer ("I can't answer") even with the right chunks in its context. The 4B model answers correctly, just slower.
 
-**Поэтому при загрузке документов Ollama должна быть запущена.** `vectorStore.add(...)` сам вызывает модель эмбеддингов для каждого чанка. Если Ollama не запущена, `/ingest` вернёт 500, а в логе будет `Connection refused` на `localhost:11434`.
+**So Ollama must be running while documents are ingested.** `vectorStore.add(...)` calls the embedding model for every chunk itself. If Ollama is down, `/ingest` returns 500 and the log shows `Connection refused` on `localhost:11434`.
 
-## Конвейер загрузки
+## Ingestion pipeline
 
 ```text
 .eml / .pdf  (multipart upload)
-   │  DocumentController            POST /api/documents/ingest; 400, если тип файла не поддерживается
+   │  DocumentController            POST /api/documents/ingest; 400 if the file type is not supported
    ▼
-IngestionService                    выбирает парсер по расширению файла
-   │  EmailDocumentParser           тело письма + вложения (.pdf, .xlsx) → по DocumentRecord на каждое
-   │  PdfDocumentParser             весь текст PDF → один DocumentRecord
+IngestionService                    picks a parser by file extension
+   │  EmailDocumentParser           email body + attachments (.pdf, .xlsx) → one DocumentRecord each
+   │  PdfDocumentParser             all PDF text → one DocumentRecord
    ▼
-TextChunker                         куски по 500 символов с перекрытием 50
+TextChunker                         500-character chunks with a 50-character overlap
    ▼
-DocumentIndex → VectorStore.add()   эмбеддинг каждого чанка через nomic-embed-text
+DocumentIndex → VectorStore.add()   each chunk embedded via nomic-embed-text
    ▼
-Postgres, таблица vector_store      id, content, metadata (jsonb), embedding vector(768)
+Postgres, table vector_store        id, content, metadata (jsonb), embedding vector(768)
 ```
 
-Эндпоинт возвращает число чанков. Пример: письмо с квитанцией Contoso Cloud (тело + 2 PDF) даёт 17 чанков.
+The endpoint returns the number of chunks. Example: the receipt fixture `contoso-cloud-receipt.eml` (body + 2 PDFs) produces 6 chunks.
 
-### Зачем перекрытие при нарезке
+### Why chunks overlap
 
-Предложение, которое попало на границу двух чанков, целиком окажется хотя бы в одном из них. Поиск не потеряет смысл на стыке.
+A sentence that falls on the boundary between two chunks ends up whole in at least one of them, so search doesn't lose meaning at the seam.
 
-### Почему повторная загрузка не создаёт дубли
+### Why re-ingesting doesn't create duplicates
 
-ID чанка не случайный. Это UUID, вычисленный из `sourceName | title | chunkIndex` (`UUID.nameUUIDFromBytes`). Тот же файл даёт те же ID, и pgvector перезаписывает строки (upsert) вместо добавления новых. Проверка: загрузите файл дважды, `count(*)` не изменится.
+Chunk IDs are not random. Each is a UUID derived from `sourceName | title | chunkIndex` (`UUID.nameUUIDFromBytes`). The same file yields the same IDs, and pgvector overwrites the rows (upsert) instead of adding new ones. To check: ingest a file twice; `count(*)` stays the same.
 
-## Фаза вопроса: `/api/chat`
+## Question phase: `/api/chat`
 
-`ChatService` собирает `ChatClient` с тремя advisor'ами. Advisor — это перехватчик вокруг каждого запроса к модели:
+`ChatService` builds a `ChatClient` with three advisors. An advisor is an interceptor around every request to the model:
 
-- **`MessageChatMemoryAdvisor`** отвечает за память диалога. Перед вызовом модели подставляет историю диалога по `conversationId`, после вызова сохраняет новую пару вопрос/ответ. История хранится в Postgres, в таблице `spring_ai_chat_memory` (стартер `spring-ai-starter-model-chat-memory-repository-jdbc`). Поэтому она переживает перезапуск, а в промпт попадают последние 20 сообщений.
-- **`QuestionAnswerAdvisor`** делает RAG. Считает эмбеддинг вопроса, берёт из pgvector top-4 чанка и дописывает их в промпт. Шаблон промпта свой (`RAG_TEMPLATE`), потому что стандартный велит отказываться, если ответа нет в документах. Из-за этого модель не отвечала на вопросы о самом диалоге («что я спрашивал первым?»).
-- **`SimpleLoggerAdvisor`** пишет в лог полный запрос к модели (с подставленным контекстом) и ответ. Работает, только если включён DEBUG: `logging.level.org.springframework.ai.chat.client.advisor=DEBUG`.
+- **`MessageChatMemoryAdvisor`** handles conversation memory. Before calling the model it injects the history for the `conversationId`; after the call it stores the new question/answer pair. History lives in Postgres, table `spring_ai_chat_memory` (starter `spring-ai-starter-model-chat-memory-repository-jdbc`), so it survives restarts. The prompt gets the last 20 messages.
+- **`QuestionAnswerAdvisor`** does the RAG. It embeds the question, takes the top-4 chunks from pgvector and appends them to the prompt. The prompt template is our own (`RAG_TEMPLATE`) because the default one tells the model to refuse when the answer is not in the documents, which made it refuse questions about the conversation itself ("what did I ask first?").
+- **`SimpleLoggerAdvisor`** logs the full request to the model (with the injected context) and the response. It only works with DEBUG enabled: `logging.level.org.springframework.ai.chat.client.advisor=DEBUG`.
 
 ```bash
 curl -s -X POST http://localhost:8080/api/chat -H 'Content-Type: application/json' -d '{"message":"How much did I pay Contoso Cloud and what is the receipt number?"}'
 ```
 
-### Диалог и стриминг
+### Conversations and streaming
 
-`conversationId` выдаёт сервер. В первом запросе его не передают, в ответе он приходит. Дальше клиент отправляет его обратно с каждым запросом.
+The server issues the `conversationId`. The first request omits it and the response carries it; from then on the client sends it back with every request.
 
 ```bash
-# обычный ответ: JSON {"conversationId": "...", "answer": "..."}
+# plain response: JSON {"conversationId": "...", "answer": "..."}
 curl -s -X POST http://localhost:8080/api/chat -H 'Content-Type: application/json' -d '{"message":"How much did I pay Contoso Cloud?"}'
 curl -s -X POST http://localhost:8080/api/chat -H 'Content-Type: application/json' -d '{"conversationId":"<id>","message":"What was the first question I asked you?"}'
 
-# стриминг (SSE): id приходит в заголовке X-Conversation-Id, токены — строками data:{"text":"..."}
+# streaming (SSE): the id comes in the X-Conversation-Id header, tokens as data:{"text":"..."} lines
 curl -N -i -X POST http://localhost:8080/api/chat/stream -H 'Content-Type: application/json' -d '{"message":"How much did I pay Contoso Cloud?"}'
 ```
 
-Почему куски стрима обёрнуты в JSON: по стандарту SSE клиент удаляет один пробел после `data:`. Пробелы между словами модель присылает в начале токена (`" on"`), и без JSON браузер склеил бы слова.
+Why stream chunks are wrapped in JSON: per the SSE spec, the client strips one space after `data:`. The model sends the space between words at the start of a token (`" on"`), so without JSON a browser would glue the words together.
 
-Если модель однажды ответила «не могу», этот ответ остаётся в истории, и дальше модель его повторяет. Такой диалог проще начать заново, без `conversationId`.
+If the model once answered "I can't", that answer stays in the history and the model keeps repeating it. It's easier to start such a conversation over, without a `conversationId`.
 
-### Модель `qwen3.5:4b`: режим рассуждений выключен
+### `qwen3.5:4b`: thinking mode disabled
 
-`spring.ai.ollama.chat.think=false`. По умолчанию qwen сначала долго «думает». Контекстное окно Ollama — 4096 токенов, и рассуждения съедали его целиком: ответ приходил пустым (`"answer":""`).
+`spring.ai.ollama.chat.think=false`. By default qwen "thinks" at length first. Ollama's context window is 4096 tokens, and the reasoning consumed all of it, so the answer came back empty (`"answer":""`).
 
-### Как разбирать плохой ответ
+### Debugging a bad answer
 
-Найдите в логе приложения `SimpleLoggerAdvisor` и посмотрите на строку `request:`. В `qa_retrieved_documents` видно, какие чанки нашлись и с каким `score`.
+Find `SimpleLoggerAdvisor` in the application log and look at the `request:` line. `qa_retrieved_documents` shows which chunks were retrieved and with what `score`.
 
-- **Нужных чанков в контексте нет** — проблема в поиске: нарезка, модель эмбеддингов, top-K.
-- **Нужные чанки есть, а ответ неверный** — проблема в чат-модели. Её меняют одной строкой в properties.
+- **The right chunks are not in the context**: a retrieval problem (chunking, embedding model, top-K).
+- **The right chunks are there but the answer is wrong**: a chat model problem. The model is swapped with one line in properties.
 
-## MCP-сервер: `/mcp`
+## MCP server: `/mcp`
 
-Поиск по документам доступен не только через REST, но и как MCP-инструмент. Любой MCP-клиент (Claude Code, Claude Desktop, IDE) может его найти и вызвать без кода на нашей стороне. Стартер `spring-ai-starter-mcp-server-webmvc` поднимает эндпоинт `POST /mcp` (транспорт Streamable HTTP, `spring.ai.mcp.server.protocol=STREAMABLE`).
+Document search is available not only over REST but also as an MCP tool. Any MCP client (Claude Code, Claude Desktop, an IDE) can discover and call it with no client code on our side. The `spring-ai-starter-mcp-server-webmvc` starter exposes `POST /mcp` (Streamable HTTP transport, `spring.ai.mcp.server.protocol=STREAMABLE`).
 
-`DocumentSearchTool` — обычный Spring bean. Метод с `@McpTool` становится инструментом `search_documents`, контроллер не нужен. JSON-схему входа Spring AI строит из сигнатуры: `@McpToolParam String query` превращается в `{"query": string, required}`. Внутри вызывается тот же `DocumentIndex.search(query, 4)`, что и в RAG чата.
+`DocumentSearchTool` is a plain Spring bean. The `@McpTool` method becomes the `search_documents` tool; no controller is needed. Spring AI builds the input JSON Schema from the signature: `@McpToolParam String query` becomes `{"query": string, required}`. Inside, it calls the same `DocumentIndex.search(query, 4)` that chat RAG uses.
 
-Как проходит вызов (JSON-RPC 2.0):
+How a call flows (JSON-RPC 2.0):
 
-1. **`initialize`** — клиент и сервер договариваются о версии протокола. Сервер возвращает заголовок `Mcp-Session-Id`, клиент передаёт его во всех следующих запросах и подтверждает инициализацию уведомлением `notifications/initialized`.
-2. **`tools/list`** — клиент получает имя, описание, схему и аннотации инструмента. По описанию модель решает, когда инструмент вызывать.
-3. **`tools/call`** — клиент передаёт `{"name":"search_documents","arguments":{"query":"..."}}`. Метод выполняется, найденные чанки возвращаются текстом через `---`.
+1. **`initialize`**: client and server agree on the protocol version. The server returns an `Mcp-Session-Id` header; the client sends it on every subsequent request and confirms initialization with a `notifications/initialized` notification.
+2. **`tools/list`**: the client receives the tool's name, description, schema and annotations. The model uses the description to decide when to call the tool.
+3. **`tools/call`**: the client sends `{"name":"search_documents","arguments":{"query":"..."}}`. The method runs, and the matching chunks come back as text separated by `---`.
 
-Аннотации — подсказки для клиента, насколько осторожно обращаться с инструментом. Проверить их клиент не может и верит на слово, поэтому они должны соответствовать правде:
+Annotations are hints telling the client how cautiously to treat the tool. The client cannot verify them and takes them on trust, so they must be truthful:
 
-| Аннотация | Значение | Почему так |
+| Annotation | Value | Why |
 | --- | --- | --- |
-| `readOnlyHint` | `true` | только читает pgvector |
-| `destructiveHint` | `false` | ничего не удаляет и не меняет |
-| `idempotentHint` | `true` | повторный вызов с тем же запросом ничего не меняет |
-| `openWorldHint` | `false` | работает только с нашей базой, не с интернетом |
+| `readOnlyHint` | `true` | only reads pgvector |
+| `destructiveHint` | `false` | deletes or modifies nothing |
+| `idempotentHint` | `true` | repeating a call with the same query changes nothing |
+| `openWorldHint` | `false` | works only with our database, not the internet |
 
-### Подключение Claude Code
+### Connecting Claude Code
 
-В корне репозитория лежит `.mcp.json`. Это MCP-конфиг проекта, он хранится в git:
+The repository root contains `.mcp.json`, the project-scoped MCP config, kept in git:
 
 ```json
 { "mcpServers": { "llm-caller": { "type": "http", "url": "http://localhost:8080/mcp" } } }
 ```
 
-Claude Code читает его только из папки, где запущен, и только при старте. При первом запуске он спрашивает, разрешить ли сервер из проекта. Это защита от чужих конфигов в склонированных репозиториях.
+Claude Code reads it only from the directory it was started in, and only at startup. On first launch it asks whether to allow the project's server, which protects against untrusted configs in cloned repositories.
 
 ```bash
-mvn spring-boot:run          # в одном терминале
-claude                       # в другом, из корня репо
-/mcp                         # llm-caller должен быть connected, внутри search_documents
+mvn spring-boot:run          # in one terminal
+claude                       # in another, from the repo root
+/mcp                         # llm-caller should be connected, with search_documents inside
 ```
 
-Если разрешение когда-то отклонили, сбросить его: `claude mcp reset-project-choices`.
+If the approval was declined at some point, reset it with `claude mcp reset-project-choices`.
 
-Без клиента, только curl:
+Without a client, curl only:
 
 ```bash
 curl -i -X POST http://localhost:8080/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
-# взять Mcp-Session-Id из ответа; по протоколу клиент сначала подтверждает инициализацию:
+# take Mcp-Session-Id from the response; per the protocol the client confirms initialization first:
 curl -s -X POST http://localhost:8080/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -H 'Mcp-Session-Id: <id>' -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
 curl -s -X POST http://localhost:8080/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -H 'Mcp-Session-Id: <id>' -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 ```
 
-### Известное ограничение: дубли в top-4
+### Known limitation: duplicates in the top-4
 
-Одно письмо лежит в базе несколько раз: тело письма, PDF-вложение и квитанция. На запрос «invoice» все 4 результата оказались кусками одного счёта Contoso Cloud, и строка с самой крупной позицией не попала ни в один. Возможные исправления: брать больше кандидатов и оставлять 1–2 чанка на источник, или MMR (Maximal Marginal Relevance). Эффект стоит мерить recall@k, а не на глаз.
+One email is stored several times: the email body, the PDF attachment and the receipt. For the query "invoice", all 4 results were chunks of the same receipt email, and the line with the largest charge made it into none of them. Possible fixes: fetch more candidates and keep 1–2 chunks per source, or use MMR (Maximal Marginal Relevance). Measure the effect with recall@k rather than by eye.
 
-## Что лежит в базе
+## What's in the database
 
-База `llm_caller`, таблица `vector_store`. Её создаёт Spring AI при старте (`spring.ai.vectorstore.pgvector.initialize-schema=true`). Размерность вектора `768` должна совпадать с моделью эмбеддингов. Если сменить модель, нужно изменить `dimensions` и переиндексировать все документы.
+Database `llm_caller`, table `vector_store`. Spring AI creates it at startup (`spring.ai.vectorstore.pgvector.initialize-schema=true`). The vector dimension `768` must match the embedding model. Changing the model means changing `dimensions` and re-indexing every document.
 
 ```bash
 psql -d llm_caller -c "select count(*) from vector_store;"
 psql -d llm_caller -c "select id, left(content, 60), metadata->>'chunkIndex' as idx, vector_dims(embedding) from vector_store limit 5;"
 ```
 
-## Как проверить руками
+## Checking by hand
 
 ```bash
-ollama serve                 # или открыть приложение Ollama
-ollama list                  # должны быть nomic-embed-text и qwen3.5:4b
+ollama serve                 # or open the Ollama app
+ollama list                  # nomic-embed-text and qwen3.5:4b should be listed
 mvn spring-boot:run
 
-# в другом терминале:
+# in another terminal:
 curl -F 'file=@"src/test/resources/contoso-cloud-receipt.eml"' http://localhost:8080/api/documents/ingest
 curl -i -F "file=@pom.xml" http://localhost:8080/api/documents/ingest
 ```
 
-Вторая команда должна вернуть 400.
+The second command should return 400.
 
-Подводные камни shell и curl:
+Shell and curl pitfalls:
 
-- В интерактивном zsh `#` в конце строки **не** считается комментарием, а уходит в команду как аргумент.
-- В `-F` curl считает запятую в имени файла разделителем нескольких файлов. Имя с запятой или пробелами берите в двойные кавычки внутри одинарных: `-F 'file=@"name, with comma.eml"'`.
+- In interactive zsh, `#` is **not** treated as a comment (neither at the end of a line nor at its start); it is passed to the command as an argument. The `#` comments in the blocks above are for reading; copy the commands without them.
+- In `-F`, curl treats a comma in a file name as a separator between multiple files. Put names with commas or spaces in double quotes inside single quotes: `-F 'file=@"name, with comma.eml"'`.
 
-## Отличие от vanilla-версии (тег `vanilla-java`)
+## Differences from the vanilla version (tag `vanilla-java`)
 
-Механика та же, что в Vanilla-версии. Отличия:
+The mechanics are the same as in the vanilla version. The differences:
 
 | | Vanilla | Spring (`main`) |
 | --- | --- | --- |
-| Хранилище векторов | LangChain4j `InMemoryEmbeddingStore`, пропадает при перезапуске | pgvector в Postgres, хранится постоянно |
-| Эмбеддинги | вызов Ollama вручную через LangChain4j | Spring AI `VectorStore` вызывает `EmbeddingModel` сам |
-| Вход | CLI `RagChatbot` | REST-эндпоинты |
+| Vector store | LangChain4j `InMemoryEmbeddingStore`, lost on restart | pgvector in Postgres, persistent |
+| Embeddings | Ollama called by hand via LangChain4j | Spring AI `VectorStore` calls the `EmbeddingModel` itself |
+| Entry point | CLI `RagChatbot` | REST endpoints |
+| Tools over MCP | STDIO server (LangChain4j), started as a subprocess | Streamable HTTP server via `@McpTool` |
