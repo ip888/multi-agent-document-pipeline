@@ -92,6 +92,61 @@ curl -N -i -X POST http://localhost:8080/api/chat/stream -H 'Content-Type: appli
 - **Нужных чанков в контексте нет** — проблема в поиске: нарезка, модель эмбеддингов, top-K.
 - **Нужные чанки есть, а ответ неверный** — проблема в чат-модели. Её меняют одной строкой в properties.
 
+## MCP-сервер: `/mcp`
+
+Поиск по документам доступен не только через REST, но и как MCP-инструмент. Любой MCP-клиент (Claude Code, Claude Desktop, IDE) может его найти и вызвать без кода на нашей стороне. Стартер `spring-ai-starter-mcp-server-webmvc` поднимает эндпоинт `POST /mcp` (транспорт Streamable HTTP, `spring.ai.mcp.server.protocol=STREAMABLE`).
+
+`DocumentSearchTool` — обычный Spring bean. Метод с `@McpTool` становится инструментом `search_documents`, контроллер не нужен. JSON-схему входа Spring AI строит из сигнатуры: `@McpToolParam String query` превращается в `{"query": string, required}`. Внутри вызывается тот же `DocumentIndex.search(query, 4)`, что и в RAG чата.
+
+Как проходит вызов (JSON-RPC 2.0):
+
+1. **`initialize`** — клиент и сервер договариваются о версии протокола. Сервер возвращает заголовок `Mcp-Session-Id`, клиент передаёт его во всех следующих запросах и подтверждает инициализацию уведомлением `notifications/initialized`.
+2. **`tools/list`** — клиент получает имя, описание, схему и аннотации инструмента. По описанию модель решает, когда инструмент вызывать.
+3. **`tools/call`** — клиент передаёт `{"name":"search_documents","arguments":{"query":"..."}}`. Метод выполняется, найденные чанки возвращаются текстом через `---`.
+
+Аннотации — подсказки для клиента, насколько осторожно обращаться с инструментом. Проверить их клиент не может и верит на слово, поэтому они должны соответствовать правде:
+
+| Аннотация | Значение | Почему так |
+| --- | --- | --- |
+| `readOnlyHint` | `true` | только читает pgvector |
+| `destructiveHint` | `false` | ничего не удаляет и не меняет |
+| `idempotentHint` | `true` | повторный вызов с тем же запросом ничего не меняет |
+| `openWorldHint` | `false` | работает только с нашей базой, не с интернетом |
+
+### Подключение Claude Code
+
+В корне репозитория лежит `.mcp.json`. Это MCP-конфиг проекта, он хранится в git:
+
+```json
+{ "mcpServers": { "llm-caller": { "type": "http", "url": "http://localhost:8080/mcp" } } }
+```
+
+Claude Code читает его только из папки, где запущен, и только при старте. При первом запуске он спрашивает, разрешить ли сервер из проекта. Это защита от чужих конфигов в склонированных репозиториях.
+
+```bash
+mvn spring-boot:run          # в одном терминале
+claude                       # в другом, из корня репо
+/mcp                         # llm-caller должен быть connected, внутри search_documents
+```
+
+Если разрешение когда-то отклонили, сбросить его: `claude mcp reset-project-choices`.
+
+Без клиента, только curl:
+
+```bash
+curl -i -X POST http://localhost:8080/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
+# взять Mcp-Session-Id из ответа; по протоколу клиент сначала подтверждает инициализацию:
+curl -s -X POST http://localhost:8080/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H 'Mcp-Session-Id: <id>' -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+curl -s -X POST http://localhost:8080/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H 'Mcp-Session-Id: <id>' -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+```
+
+### Известное ограничение: дубли в top-4
+
+Одно письмо лежит в базе несколько раз: тело письма, PDF-вложение и квитанция. На запрос «invoice» все 4 результата оказались кусками одного счёта Contoso Cloud, и строка с самой крупной позицией не попала ни в один. Возможные исправления: брать больше кандидатов и оставлять 1–2 чанка на источник, или MMR (Maximal Marginal Relevance). Эффект стоит мерить recall@k, а не на глаз.
+
 ## Что лежит в базе
 
 База `llm_caller`, таблица `vector_store`. Её создаёт Spring AI при старте (`spring.ai.vectorstore.pgvector.initialize-schema=true`). Размерность вектора `768` должна совпадать с моделью эмбеддингов. Если сменить модель, нужно изменить `dimensions` и переиндексировать все документы.
