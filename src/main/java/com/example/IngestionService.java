@@ -24,7 +24,7 @@ public class IngestionService {
         this.documentIndex = documentIndex;
     }
 
-    public int ingest(InputStream input, String fileName) throws Exception {
+    public List<DocumentRecord> parse(InputStream input, String fileName) throws Exception {
         List<DocumentRecord> records;
         if (fileName.toLowerCase().endsWith(".eml")) {
             // Handle .eml files
@@ -37,6 +37,14 @@ public class IngestionService {
             throw new IllegalArgumentException("Unsupported file type: " + fileName);
         }
 
+        return records;
+    }
+
+    public int ingest(InputStream input, String fileName) throws Exception {
+        return ingest(parse(input, fileName));
+    }
+
+    public int ingest(List<DocumentRecord> records) {
         List<DocumentRecord> chunks = new ArrayList<>();
         for (DocumentRecord record : records) {
             chunks.addAll(textChunker.chunkDocument(record, 500, 50));
