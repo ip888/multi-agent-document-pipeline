@@ -24,10 +24,7 @@ public class IngestorAgent {
     }
 
     public String summarize(List<DocumentRecord> documents) {
-        String text = documents.stream()
-                .map(d -> "=== " + d.title() + " (" + d.sourceType() + ") ===\n" + d.content())
-                .collect(Collectors.joining("\n\n"));
-
+        String text = DocumentRecord.toPromptText(documents);
         return chatClient.prompt()
                 .user(text)
                 .call()

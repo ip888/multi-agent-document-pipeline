@@ -17,16 +17,21 @@ public class PipelineController {
 
     private final IngestionService ingestionService;
     private final IngestorAgent ingestorAgent;
+    private final AnalystAgent analystAgent;
 
-    public PipelineController(IngestionService ingestionService, IngestorAgent ingestorAgent) {
+    public PipelineController(IngestionService ingestionService, IngestorAgent ingestorAgent,
+            AnalystAgent analystAgent) {
         this.ingestionService = ingestionService;
         this.ingestorAgent = ingestorAgent;
+        this.analystAgent = analystAgent;
     }
 
     @PostMapping("/run")
-    public String run(@RequestParam("file") MultipartFile file) throws Exception {
+    public PipelineResult run(@RequestParam("file") MultipartFile file) throws Exception {
         List<DocumentRecord> documents = ingestionService.parse(file.getInputStream(), file.getOriginalFilename());
-        return ingestorAgent.summarize(documents);
+        String summary = ingestorAgent.summarize(documents);
+        String analysis = analystAgent.analyze(summary, documents);
+        return new PipelineResult(summary, analysis);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

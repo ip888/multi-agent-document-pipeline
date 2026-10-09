@@ -1,0 +1,28 @@
+From: Northwind Hosting Billing <billing@northwind-hosting.example>
+To: Alex Doe <alex.doe@example.com>
+Subject: Invoice NW-2026-0917 for September 2026
+Date: Wed, 30 Sep 2026 09:00:00 +0000
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+
+Hello Alex,
+
+Your invoice NW-2026-0917 for September 2026 is ready.
+Amount due: $142.50 USD
+
+Invoice number: NW-2026-0917
+Invoice date: September 30, 2026
+Due date: September 15, 2026
+Billing period: September 1 - September 30, 2026
+Plan: Standard Hosting
+
+Line items:
+- Dedicated VM (2 vCPU, 4 GB RAM)     1 x $40.00    $40.00
+- Block storage 100 GB                1 x $10.00    $10.00
+- Managed backups                     1 x $15.00    $15.00
+- Managed backups                     1 x $15.00    $15.00
+- Outbound bandwidth 50 GB            50 x $0.10    $5.00
+
+Total: $112.50 USD
+
+Thank you for choosing Northwind Hosting.
