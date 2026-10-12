@@ -41,9 +41,13 @@ public class AnalystAgent {
                 .build();
     }
 
-    public String analyze(String summary, List<DocumentRecord> documents) {
+    public String analyze(String summary, List<DocumentRecord> documents, List<String> feedback) {
         String text = "SUMMARY:\n" + summary
                 + "\n\nORIGINAL DOCUMENTS:\n" + DocumentRecord.toPromptText(documents);
+        if (!feedback.isEmpty()) {
+            text += "\n\nA REVIEWER FOUND THESE PROBLEMS IN YOUR PREVIOUS ANALYSIS. FIX THEM:\n- "
+                    + String.join("\n- ", feedback);
+        }
         return chatClient.prompt()
                 .user(text)
                 .call()

@@ -16,22 +16,17 @@ import org.springframework.web.multipart.MultipartFile;
 public class PipelineController {
 
     private final IngestionService ingestionService;
-    private final IngestorAgent ingestorAgent;
-    private final AnalystAgent analystAgent;
+    private final PipelineOrchestrator pipelineOrchestrator;
 
-    public PipelineController(IngestionService ingestionService, IngestorAgent ingestorAgent,
-            AnalystAgent analystAgent) {
+    public PipelineController(IngestionService ingestionService, PipelineOrchestrator pipelineOrchestrator) {
         this.ingestionService = ingestionService;
-        this.ingestorAgent = ingestorAgent;
-        this.analystAgent = analystAgent;
+        this.pipelineOrchestrator = pipelineOrchestrator;
     }
 
     @PostMapping("/run")
     public PipelineResult run(@RequestParam("file") MultipartFile file) throws Exception {
         List<DocumentRecord> documents = ingestionService.parse(file.getInputStream(), file.getOriginalFilename());
-        String summary = ingestorAgent.summarize(documents);
-        String analysis = analystAgent.analyze(summary, documents);
-        return new PipelineResult(summary, analysis);
+        return pipelineOrchestrator.run(documents);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
