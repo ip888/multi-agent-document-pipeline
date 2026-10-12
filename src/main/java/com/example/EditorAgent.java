@@ -26,15 +26,15 @@ public class EditorAgent {
         String text = """
                 Verify the ANALYSIS against the ORIGINAL DOCUMENTS.
 
-                In "verification", do this explicitly:
-                1. Write out the addition of every Amount in the line-item table and its result.
-                2. Compare that result with every total and amount due stated in the original documents.
-                3. Check that every line item in the table exists in the original, and nothing is missing.
-                4. Check that every listed anomaly is real, and that no real anomaly is missing.
+                Arithmetic has already been checked by code. Anomalies marked [verified by code] are facts:
+                do not recompute any sums and do not dispute them.
 
-                Set "approved" to true only if all checks pass.
-                Keep "verification" short: at most 8 lines. Write the addition once, as a single line
-                like "40 + 10 + 15 = 65". Do not recalculate or correct yourself.
+                In "verification", briefly:
+                1. Check that every line item in the table exists in the original, and nothing is missing.
+                2. Check that every listed anomaly is real, and that no real anomaly is missing.
+
+                Set "approved" to true only if both checks pass.
+                Keep "verification" short: at most 5 lines.
                 Put each concrete problem into "issues"; leave it empty if approved.
 
                 ANALYSIS:
@@ -51,7 +51,8 @@ public class EditorAgent {
     public String writeEmail(String summary, String analysis, Review review) {
         String status = review.approved()
                 ? "The analysis was verified."
-                : "The analysis could NOT be fully verified. Open problems:\n- " + String.join("\n- ", review.issues());
+                : "The analysis could NOT be fully verified. Open problems:\n- "
+                        + String.join("\n- ", review.issues());
         String text = """
                 Write a short executive email to the finance manager about this document.
                 Start with a one-line subject: "Subject: ...".

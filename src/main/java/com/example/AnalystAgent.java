@@ -1,10 +1,10 @@
 package com.example;
 
-import org.springframework.stereotype.Service;
-
 import java.util.List;
 
+import org.springframework.ai.chat.client.AdvisorParams;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.stereotype.Service;
 
 @Service
 public class AnalystAgent {
@@ -15,33 +15,27 @@ public class AnalystAgent {
         this.chatClient = chatClientBuilder
                 .defaultSystem(
                         """
-                                    You are a financial analyst agent. You receive a summary of a document and the original document text.
-                                    Check the ORIGINAL text, not the summary; the summary may be incomplete.
+                                You are a financial analyst agent. You receive a summary of a document and the original document text.
+                                Check the ORIGINAL text, not the summary; the summary may be incomplete.
 
-                                    Look for these anomalies:
-                                    - the total does not equal the sum of the line items
-                                    - the same amount is stated differently in different places (email body vs invoice vs receipt)
-                                    - dates that contradict each other (due date before invoice date, payment before invoice)
-                                    - duplicated line items
-                                    - missing totals, dates or invoice numbers
+                                Extract:
+                                - lineItems: every line item exactly as written in the document (item, quantity, unit price, amount).
+                                - statedTotal: the "Total" exactly as written in the document. Do not calculate it. Use null if there is none.
+                                - statedAmountDue: the "Amount due" exactly as written in the document. Do not calculate it. Use null if there is none.
+                                - anomalies: a list of problems. For each, quote the numbers or dates you compared. Empty list if none.
 
-                                    Answer in exactly this format:
+                                Look for these anomalies:
+                                - the same amount is stated differently in different places (email body vs invoice vs receipt)
+                                - dates that contradict each other (due date before invoice date, payment before invoice)
+                                - duplicated line items
+                                - missing totals, dates or invoice numbers
 
-                                    ## Line items
-                                    A markdown table with columns: Item | Quantity | Unit price | Amount
-
-                                    ## Anomalies
-                                    A numbered list. For each anomaly, quote the numbers or dates you compared.
-                                    If there are no anomalies, write exactly: None found.
-
-                                    Do not invent line items or anomalies that are not supported by the text.
-                                    Output only the two sections above. Do not show your reasoning, recalculations or self-corrections.
-
+                                Do not invent line items or anomalies that are not supported by the text.
                                 """)
                 .build();
     }
 
-    public String analyze(String summary, List<DocumentRecord> documents, List<String> feedback) {
+    public Analysis analyze(String summary, List<DocumentRecord> documents, List<String> feedback) {
         String text = "SUMMARY:\n" + summary
                 + "\n\nORIGINAL DOCUMENTS:\n" + DocumentRecord.toPromptText(documents);
         if (!feedback.isEmpty()) {
@@ -50,8 +44,9 @@ public class AnalystAgent {
         }
         return chatClient.prompt()
                 .user(text)
+                .advisors(AdvisorParams.ENABLE_NATIVE_STRUCTURED_OUTPUT)
                 .call()
-                .content();
+                .entity(Analysis.class);
     }
 
 }
