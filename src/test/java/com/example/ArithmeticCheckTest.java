@@ -40,6 +40,14 @@ class ArithmeticCheckTest {
     }
 
     @Test
+    void amountsAreShownWithTwoDecimals() {
+        List<String> issues = check.check(analysis(List.of(item("VPS", "85.0")), "112.5", null));
+
+        assertEquals(List.of("Document is inconsistent: stated total 112.50 does not equal the sum of line items 85.00"),
+                issues);
+    }
+
+    @Test
     void differentScaleIsStillEqual() {
         assertEquals(List.of(), check.check(analysis(NORTHWIND_ITEMS, "85", "85.0")));
     }

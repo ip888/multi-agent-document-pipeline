@@ -27,13 +27,13 @@ public class ArithmeticCheck {
         }
 
         if (analysis.statedTotal() != null && sum.compareTo(analysis.statedTotal()) != 0) {
-            issues.add("Document is inconsistent: stated total " + analysis.statedTotal()
-                    + " does not equal the sum of line items " + sum);
+            issues.add("Document is inconsistent: stated total " + Analysis.money(analysis.statedTotal())
+                    + " does not equal the sum of line items " + Analysis.money(sum));
         }
         if (analysis.statedAmountDue() != null) {
             if (sum.compareTo(analysis.statedAmountDue()) != 0) {
-                issues.add("Document is inconsistent: stated amount due " + analysis.statedAmountDue()
-                        + " does not equal the sum of line items " + sum);
+                issues.add("Document is inconsistent: stated amount due " + Analysis.money(analysis.statedAmountDue())
+                        + " does not equal the sum of line items " + Analysis.money(sum));
             }
         }
 
@@ -45,7 +45,7 @@ public class ArithmeticCheck {
             }
             String key = item.item() + "|" + item.amount().stripTrailingZeros().toPlainString();
             if (!seen.add(key) && reported.add(key)) {
-                issues.add("Line item '" + item.item() + "' with amount " + item.amount()
+                issues.add("Line item '" + item.item() + "' with amount " + Analysis.money(item.amount())
                         + " appears more than once");
             }
         }

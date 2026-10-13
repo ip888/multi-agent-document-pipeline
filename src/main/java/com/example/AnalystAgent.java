@@ -30,6 +30,7 @@ public class AnalystAgent {
                                 - duplicated line items
                                 - missing totals, dates or invoice numbers
 
+                                Do not add up line items or compare totals with them; code does that.
                                 Do not invent line items or anomalies that are not supported by the text.
                                 """)
                 .build();
