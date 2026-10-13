@@ -18,7 +18,7 @@ class ArithmeticCheckTest {
 
     private static final List<LineItem> NORTHWIND_ITEMS = List.of(
             item("VPS", "40.00"), item("IP", "10.00"), item("Managed backups", "15.00"),
-            item("Managed backups", "15.00"), item("DNS", "5.00"));
+            item("Block storage", "15.00"), item("DNS", "5.00"));
 
     private static Analysis analysis(List<LineItem> items, String total, String due) {
         return new Analysis(items, total == null ? null : new BigDecimal(total),
@@ -65,6 +65,24 @@ class ArithmeticCheckTest {
         check.check(analysis(NORTHWIND_ITEMS, "112.50", "142.50"));
 
         assertEquals(List.of(), check.check(analysis(NORTHWIND_ITEMS, "85.00", "85.00")));
+    }
+
+    @Test
+    void duplicatedLineItemIsReportedOnce() {
+        List<LineItem> items = List.of(item("VPS", "40.00"), item("Managed backups", "15.00"),
+                item("Managed backups", "15.0"), item("Managed backups", "15.00"));
+
+        List<String> issues = check.check(analysis(items, "85.00", null));
+
+        assertEquals(1, issues.size(), issues.toString());
+        assertTrue(issues.get(0).contains("Managed backups"), issues.get(0));
+    }
+
+    @Test
+    void sameItemWithDifferentAmountIsNotADuplicate() {
+        List<LineItem> items = List.of(item("Bandwidth", "5.00"), item("Bandwidth", "7.00"));
+
+        assertEquals(List.of(), check.check(analysis(items, "12.00", null)));
     }
 
     @Test

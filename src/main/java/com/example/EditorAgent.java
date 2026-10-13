@@ -34,6 +34,9 @@ public class EditorAgent {
                 2. Check that every listed anomaly is real, and that no real anomaly is missing.
 
                 Set "approved" to true only if both checks pass.
+                Do not report duplicate or overlapping anomalies, wording or style as issues.
+                Report only line items or anomalies that are invented or missing.
+
                 Keep "verification" short: at most 5 lines.
                 Put each concrete problem into "issues"; leave it empty if approved.
 
@@ -59,6 +62,7 @@ public class EditorAgent {
                 Then: what the document is, the total amount, the anomalies (or that there are none),
                 and the recommended action.
                 Include the line-item table only if there are anomalies.
+                Use only numbers that appear in the ANALYSIS. Do not calculate any new numbers.
 
                 VERIFICATION STATUS:
                 """ + status + "\n\nSUMMARY:\n" + summary + "\n\nANALYSIS:\n" + analysis;

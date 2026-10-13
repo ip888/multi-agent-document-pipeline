@@ -2,7 +2,10 @@ package com.example;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+
 import org.springframework.stereotype.Component;
 
 @Component
@@ -24,11 +27,26 @@ public class ArithmeticCheck {
         }
 
         if (analysis.statedTotal() != null && sum.compareTo(analysis.statedTotal()) != 0) {
-            issues.add("Line items sum to " + sum + ", but the stated total is " + analysis.statedTotal());
+            issues.add("Document is inconsistent: stated total " + analysis.statedTotal()
+                    + " does not equal the sum of line items " + sum);
         }
         if (analysis.statedAmountDue() != null) {
             if (sum.compareTo(analysis.statedAmountDue()) != 0) {
-                issues.add("Line items sum to " + sum + ", but the stated amount due is " + analysis.statedAmountDue());
+                issues.add("Document is inconsistent: stated amount due " + analysis.statedAmountDue()
+                        + " does not equal the sum of line items " + sum);
+            }
+        }
+
+        Set<String> seen = new HashSet<>();
+        Set<String> reported = new HashSet<>();
+        for (LineItem item : analysis.lineItems()) {
+            if (item.amount() == null) {
+                continue;
+            }
+            String key = item.item() + "|" + item.amount().stripTrailingZeros().toPlainString();
+            if (!seen.add(key) && reported.add(key)) {
+                issues.add("Line item '" + item.item() + "' with amount " + item.amount()
+                        + " appears more than once");
             }
         }
 
