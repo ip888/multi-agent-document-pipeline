@@ -147,6 +147,41 @@ curl -s -X POST http://localhost:8080/mcp -H 'Content-Type: application/json' -H
 
 One email is stored several times: the email body, the PDF attachment and the receipt. For the query "invoice", all 4 results were chunks of the same receipt email, and the line with the largest charge made it into none of them. Possible fixes: fetch more candidates and keep 1–2 chunks per source, or use MMR (Maximal Marginal Relevance). Measure the effect with recall@k rather than by eye.
 
+## Multi-agent pipeline: `/api/pipeline/run`
+
+One uploaded invoice goes through three agents (Supervisor-Worker) and comes back as an analysis plus an email sent over SMTP (Mailpit locally, `http://localhost:8025`).
+
+| Agent | Job |
+| --- | --- |
+| `IngestorAgent` | summarizes the parsed documents |
+| `AnalystAgent` | extracts line items, stated total and amount due as JSON (`Analysis`), lists anomalies |
+| `ArithmeticCheck` | plain code: sums line items, compares with the stated totals, finds duplicated lines. Its findings are prefixed `[verified by code]` |
+| `EditorAgent` | reviews the analysis against the source (Reflection) and writes the email |
+| `EmailNotifier` | sends the draft; a mail failure is logged and returned as `emailSent: false` |
+
+"LLM extracts, code computes": the model only reads numbers off the document; every sum and comparison is done by `ArithmeticCheck`.
+
+### State machine
+
+`PipelineOrchestrator` does not call the agents in one long method. A run is a state object (`PipelineRun`), and each agent is a node (`Stage`):
+
+```text
+INGEST -> ANALYZE -> REVIEW -> WRITE_EMAIL -> NOTIFY -> COMPLETED
+             ^          |
+             +----------+  rejected and fewer than MAX_REVISIONS (2) re-analyses
+any node throws -> FAILED (failedStage, error)
+```
+
+The loop runs the current node until the stage is terminal. Every node writes its result into `PipelineRun` and returns the next stage, so all transitions are in one `switch`. A failing agent turns the run into `FAILED` with the node name and the reason, and everything filled in before it (`summary`, `analysis`) stays in the response instead of a bare 500. `reviews` keeps every Editor round, which shows why the Editor rejected on intermediate rounds.
+
+`PipelineOrchestratorTest` checks the transitions with Mockito stubs instead of agents, in under a second and without Ollama.
+
+### Known limitations
+
+- `qwen3.5:4b` still adds up line items in its own anomalies despite the prompt, so arithmetic findings appear twice: once from the model, once `[verified by code]`.
+- The Editor can be wrong too: in one run it rejected a correct analysis, claiming the duplicated "Managed backups" line did not exist in the source.
+- The HTTP request blocks for the whole run (7–20 minutes on an 8 GB MacBook Air). Next step: persist runs in Postgres and start them asynchronously.
+
 ## What's in the database
 
 Database `llm_caller`, table `vector_store`. Spring AI creates it at startup (`spring.ai.vectorstore.pgvector.initialize-schema=true`). The vector dimension `768` must match the embedding model. Changing the model means changing `dimensions` and re-indexing every document.

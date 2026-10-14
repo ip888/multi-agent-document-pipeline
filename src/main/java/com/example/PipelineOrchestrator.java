@@ -1,13 +1,15 @@
 package com.example;
 
 import java.util.List;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 @Service
 public class PipelineOrchestrator {
 
     private static final int MAX_REVISIONS = 2;
+    private static final Logger log = LoggerFactory.getLogger(PipelineOrchestrator.class);
 
     private final IngestorAgent ingestorAgent;
     private final AnalystAgent analystAgent;
@@ -15,7 +17,6 @@ public class PipelineOrchestrator {
     private final ArithmeticCheck arithmeticCheck;
     private final EmailNotifier emailNotifier;
 
-    // constructor with the three agents, as in PipelineController
     public PipelineOrchestrator(IngestorAgent ingestorAgent, AnalystAgent analystAgent, EditorAgent editorAgent,
             ArithmeticCheck arithmeticCheck, EmailNotifier emailNotifier) {
         this.ingestorAgent = ingestorAgent;
@@ -25,21 +26,46 @@ public class PipelineOrchestrator {
         this.emailNotifier = emailNotifier;
     }
 
-    public PipelineResult run(List<DocumentRecord> documents) {
-        String summary = ingestorAgent.summarize(documents);
-        Analysis analysis = analyze(summary, documents, List.of());
-        Review review = editorAgent.review(documents, analysis.toMarkdown());
-
-        int revisions = 0;
-        while (!review.approved() && revisions < MAX_REVISIONS) {
-            analysis = analyze(summary, documents, review.issues());
-            review = editorAgent.review(documents, analysis.toMarkdown());
-            revisions++;
+    public PipelineRun run(List<DocumentRecord> documents) {
+        PipelineRun run = new PipelineRun(documents);
+        while (!run.getStage().isTerminal()) {
+            Stage current = run.getStage();
+            try {
+                run.setStage(execute(current, run));
+            } catch (Exception e) {
+                log.error("Pipeline run {} failed at {}", run.getId(), current, e);
+                run.fail(current, e);
+            }
         }
+        return run;
+    }
 
-        String emailDraft = editorAgent.writeEmail(summary, analysis.toMarkdown(), review);
-        boolean emailSent = emailNotifier.send(emailDraft);
-        return new PipelineResult(summary, analysis.toMarkdown(), review, revisions, emailDraft, emailSent);
+    private Stage execute(Stage stage, PipelineRun run) {
+        return switch (stage) {
+            case INGEST -> {
+                run.setSummary(ingestorAgent.summarize(run.getDocuments()));
+                yield Stage.ANALYZE;
+            }
+            case ANALYZE -> {
+                run.setAnalysis(analyze(run.getSummary(), run.getDocuments(), run.lastIssues()));
+                yield Stage.REVIEW;
+            }
+            case REVIEW -> {
+                Review review = editorAgent.review(run.getDocuments(), run.getAnalysis().toMarkdown());
+                run.getReviews().add(review);
+                yield review.approved() || run.getRevisions() >= MAX_REVISIONS ? Stage.WRITE_EMAIL : Stage.ANALYZE;
+            }
+            case WRITE_EMAIL -> {
+                run.setEmailDraft(editorAgent.writeEmail(run.getSummary(), run.getAnalysis().toMarkdown(),
+                        run.getReviews().getLast()));
+                yield Stage.NOTIFY;
+            }
+            case NOTIFY -> {
+                run.setEmailSent(emailNotifier.send(run.getEmailDraft()));
+                yield Stage.COMPLETED;
+            }
+            case COMPLETED, FAILED -> throw new IllegalStateException("Terminal stage: " + stage);
+        };
     }
 
     private Analysis analyze(String summary, List<DocumentRecord> documents, List<String> feedback) {

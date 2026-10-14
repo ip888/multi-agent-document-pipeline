@@ -24,7 +24,7 @@ public class PipelineController {
     }
 
     @PostMapping("/run")
-    public PipelineResult run(@RequestParam("file") MultipartFile file) throws Exception {
+    public PipelineRun run(@RequestParam("file") MultipartFile file) throws Exception {
         List<DocumentRecord> documents = ingestionService.parse(file.getInputStream(), file.getOriginalFilename());
         return pipelineOrchestrator.run(documents);
     }
