@@ -174,13 +174,28 @@ any node throws -> FAILED (failedStage, error)
 
 The loop runs the current node until the stage is terminal. Every node writes its result into `PipelineRun` and returns the next stage, so all transitions are in one `switch`. A failing agent turns the run into `FAILED` with the node name and the reason, and everything filled in before it (`summary`, `analysis`) stays in the response instead of a bare 500. `reviews` keeps every Editor round, which shows why the Editor rejected on intermediate rounds.
 
+### Runs in Postgres, started asynchronously
+
+`POST /api/pipeline/run` answers `202 Accepted` at once, with `{"id": ...}` and a `Location: /api/pipeline/runs/{id}` header. The run itself goes to a private single-thread pool: one Ollama on an 8 GB machine serves one request at a time anyway. The queue holds 5 runs; when it is full, the request gets `503` instead of piling up in memory (backpressure). A private `ThreadPoolExecutor` is used instead of `@Async` because declaring an `Executor` bean would replace Spring Boot's shared `applicationTaskExecutor`.
+
+After every node `PipelineRunRepository.save` upserts the whole `PipelineRun` into table `pipeline_run` (`stage` as a column for filtering, everything else as `jsonb`). `GET /api/pipeline/runs/{id}` returns the stored JSON, so progress is visible while the run is going and after a restart.
+
+The documents are not stored (`@JsonIgnore`), so an interrupted run cannot be resumed. On startup, every run left in a non-terminal stage is marked `FAILED` with `failedStage` set to where it stopped and `error: "Interrupted by application restart"`.
+
+The schema is managed by Flyway (`src/main/resources/db/migration`). The database already had Spring AI's tables, so `baseline-on-migrate=true` with `baseline-version=0` makes Flyway accept it without skipping `V1`.
+
+```bash
+ID=$(curl -s -F file=@src/test/resources/invoice-with-anomalies.eml localhost:8080/api/pipeline/run | jq -r .id)
+while true; do curl -s localhost:8080/api/pipeline/runs/$ID | jq -c '{stage, reviews: (.reviews|length), error}'; sleep 20; done
+psql -d llm_caller -c "select id, stage, updated_at - created_at as took from pipeline_run order by created_at;"
+```
+
 `PipelineOrchestratorTest` checks the transitions with Mockito stubs instead of agents, in under a second and without Ollama.
 
 ### Known limitations
 
 - `qwen3.5:4b` still adds up line items in its own anomalies despite the prompt, so arithmetic findings appear twice: once from the model, once `[verified by code]`.
 - The Editor can be wrong too: in one run it rejected a correct analysis, claiming the duplicated "Managed backups" line did not exist in the source.
-- The HTTP request blocks for the whole run (7–20 minutes on an 8 GB MacBook Air). Next step: persist runs in Postgres and start them asynchronously.
 
 ## What's in the database
 

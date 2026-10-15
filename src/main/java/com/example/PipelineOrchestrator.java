@@ -1,9 +1,19 @@
 package com.example;
 
 import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
+
+import jakarta.annotation.PreDestroy;
 
 @Service
 public class PipelineOrchestrator {
@@ -16,18 +26,34 @@ public class PipelineOrchestrator {
     private final EditorAgent editorAgent;
     private final ArithmeticCheck arithmeticCheck;
     private final EmailNotifier emailNotifier;
+    private final PipelineRunRepository repository;
+    private final ExecutorService executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(5), Thread.ofPlatform().name("pipeline-", 0).factory());
 
     public PipelineOrchestrator(IngestorAgent ingestorAgent, AnalystAgent analystAgent, EditorAgent editorAgent,
-            ArithmeticCheck arithmeticCheck, EmailNotifier emailNotifier) {
+            ArithmeticCheck arithmeticCheck, EmailNotifier emailNotifier, PipelineRunRepository repository) {
         this.ingestorAgent = ingestorAgent;
         this.analystAgent = analystAgent;
         this.editorAgent = editorAgent;
         this.arithmeticCheck = arithmeticCheck;
         this.emailNotifier = emailNotifier;
+        this.repository = repository;
     }
 
-    public PipelineRun run(List<DocumentRecord> documents) {
+    public PipelineRun submit(List<DocumentRecord> documents) {
         PipelineRun run = new PipelineRun(documents);
+        repository.save(run);
+        try {
+            executor.execute(() -> run(run));
+        } catch (RejectedExecutionException e) {
+            run.fail(Stage.INGEST, e);
+            repository.save(run);
+            throw e;
+        }
+        return run;
+    }
+
+    public PipelineRun run(PipelineRun run) {
         while (!run.getStage().isTerminal()) {
             Stage current = run.getStage();
             try {
@@ -36,8 +62,22 @@ public class PipelineOrchestrator {
                 log.error("Pipeline run {} failed at {}", run.getId(), current, e);
                 run.fail(current, e);
             }
+            repository.save(run);
         }
         return run;
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    void failInterruptedRuns() {
+        int count = repository.failUnfinished("Interrupted by application restart");
+        if (count > 0) {
+            log.warn("Marked {} interrupted pipeline run(s) as FAILED", count);
+        }
+    }
+
+    @PreDestroy
+    void shutdown() {
+        executor.shutdownNow();
     }
 
     private Stage execute(Stage stage, PipelineRun run) {

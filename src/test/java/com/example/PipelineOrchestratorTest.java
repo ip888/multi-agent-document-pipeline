@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -33,8 +34,9 @@ class PipelineOrchestratorTest {
     private final AnalystAgent analyst = mock(AnalystAgent.class);
     private final EditorAgent editor = mock(EditorAgent.class);
     private final EmailNotifier notifier = mock(EmailNotifier.class);
+    private final PipelineRunRepository repository = mock(PipelineRunRepository.class);
     private final PipelineOrchestrator orchestrator =
-            new PipelineOrchestrator(ingestor, analyst, editor, new ArithmeticCheck(), notifier);
+            new PipelineOrchestrator(ingestor, analyst, editor, new ArithmeticCheck(), notifier, repository);
 
     @BeforeEach
     void stubHappyPath() {
@@ -48,7 +50,7 @@ class PipelineOrchestratorTest {
     void approvedOnFirstReviewCompletesWithoutRevisions() {
         when(editor.review(anyList(), anyString())).thenReturn(APPROVED);
 
-        PipelineRun run = orchestrator.run(DOCUMENTS);
+        PipelineRun run = orchestrator.run(new PipelineRun(DOCUMENTS));
 
         assertEquals(Stage.COMPLETED, run.getStage());
         assertEquals(1, run.getReviews().size());
@@ -56,13 +58,14 @@ class PipelineOrchestratorTest {
         assertEquals("summary", run.getSummary());
         assertTrue(run.isEmailSent());
         assertNull(run.getError());
+        verify(repository, times(5)).save(run);
     }
 
     @Test
     void rejectedReviewSendsIssuesBackToAnalyst() {
         when(editor.review(anyList(), anyString())).thenReturn(REJECTED, APPROVED);
 
-        PipelineRun run = orchestrator.run(DOCUMENTS);
+        PipelineRun run = orchestrator.run(new PipelineRun(DOCUMENTS));
 
         assertEquals(Stage.COMPLETED, run.getStage());
         assertEquals(List.of(REJECTED, APPROVED), run.getReviews());
@@ -75,7 +78,7 @@ class PipelineOrchestratorTest {
     void reflectionLoopStopsAfterMaxRevisions() {
         when(editor.review(anyList(), anyString())).thenReturn(REJECTED);
 
-        PipelineRun run = orchestrator.run(DOCUMENTS);
+        PipelineRun run = orchestrator.run(new PipelineRun(DOCUMENTS));
 
         assertEquals(Stage.COMPLETED, run.getStage());
         assertEquals(3, run.getReviews().size());
@@ -88,7 +91,7 @@ class PipelineOrchestratorTest {
     void agentFailureMarksRunFailedAndKeepsEarlierResults() {
         when(analyst.analyze(anyString(), anyList(), anyList())).thenThrow(new IllegalStateException("model timeout"));
 
-        PipelineRun run = orchestrator.run(DOCUMENTS);
+        PipelineRun run = orchestrator.run(new PipelineRun(DOCUMENTS));
 
         assertEquals(Stage.FAILED, run.getStage());
         assertEquals(Stage.ANALYZE, run.getFailedStage());
@@ -98,5 +101,17 @@ class PipelineOrchestratorTest {
         assertFalse(run.isEmailSent());
         verify(editor, never()).review(anyList(), anyString());
         verify(notifier, never()).send(anyString());
+        verify(repository, times(2)).save(run);
+    }
+
+    @Test
+    void submitSavesTheRunAndFinishesItInBackground() {
+        when(editor.review(anyList(), anyString())).thenReturn(APPROVED);
+
+        PipelineRun run = orchestrator.submit(DOCUMENTS);
+
+        verify(notifier, timeout(2000)).send(anyString());
+        verify(repository, timeout(2000).times(6)).save(run);
+        assertEquals(Stage.COMPLETED, run.getStage());
     }
 }
