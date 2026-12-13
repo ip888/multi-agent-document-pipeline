@@ -37,8 +37,6 @@ public class EmailDocumentParser {
     public List<DocumentRecord> parseEmailDocument(
             InputStream input,
             String sourceName) throws IOException, MessagingException {
-        // Implementation goes here
-
         MimeMessage message = new MimeMessage(Session.getInstance(new Properties()), input);
         Address[] fromAddresses = message.getFrom();
         Address[] toAddresses = message.getRecipients(MimeMessage.RecipientType.TO);
@@ -66,11 +64,9 @@ public class EmailDocumentParser {
             records.addAll(parseAttachment(attachment));
         }
         return records;
-        // Optionally, you can also return attachments if needed
     }
 
     private List<DocumentRecord> parseAttachment(Attachment attachment) throws IOException {
-        // Implementation for parsing an attachment into DocumentRecord(s) goes here
         if (attachment.fileName() == null) {
             return List.of(new DocumentRecord(
                     UUID.randomUUID().toString(),

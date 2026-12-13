@@ -15,12 +15,10 @@ import org.springframework.stereotype.Component;
 public class PdfDocumentParser {
     public List<DocumentRecord> parsePdfDocumentToRecords(InputStream input, String sourceName) throws IOException {
         byte[] bytes = input.readAllBytes();
-        // Implement PDF parsing logic here using the bytes array
         try (PDDocument document = Loader.loadPDF(bytes)) {
-            // Implement PDF parsing logic using the document object
             String text = new PDFTextStripper().getText(document);
             return List.of(
-                    new DocumentRecord(UUID.randomUUID().toString(), "PDF", sourceName, sourceName, text, Map.of())); // Return
+                    new DocumentRecord(UUID.randomUUID().toString(), "PDF", sourceName, sourceName, text, Map.of()));
         }
     }
 }

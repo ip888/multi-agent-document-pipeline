@@ -14,3 +14,6 @@ cp.txt
 
 # local config of the OpenAI Codex CLI / IDE extension
 .codex/
+
+# local Claude Code settings (machine-specific permissions)
+.claude/settings.local.json

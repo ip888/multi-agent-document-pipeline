@@ -27,13 +27,10 @@ public class IngestionService {
     public List<DocumentRecord> parse(InputStream input, String fileName) throws Exception {
         List<DocumentRecord> records;
         if (fileName.toLowerCase().endsWith(".eml")) {
-            // Handle .eml files
             records = emailDocumentParser.parseEmailDocument(input, fileName);
         } else if (fileName.toLowerCase().endsWith(".pdf")) {
-            // Handle .pdf files
             records = pdfDocumentParser.parsePdfDocumentToRecords(input, fileName);
         } else {
-            // Handle other file types
             throw new IllegalArgumentException("Unsupported file type: " + fileName);
         }
 

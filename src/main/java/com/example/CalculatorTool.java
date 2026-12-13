@@ -3,8 +3,6 @@ package com.example;
 import dev.langchain4j.agent.tool.Tool;
 
 public class CalculatorTool {
-    // Step 1: you will add @Tool methods here
-
     @Tool("Add two numbers")
     public double add(double a, double b) {
         return a + b;
