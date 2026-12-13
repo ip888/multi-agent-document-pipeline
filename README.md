@@ -1,74 +1,129 @@
 # llm-caller
 
-A learning project following the Java AI Roadmap: a RAG chatbot, document parsers (Excel / Email / PDF), and an MCP server.
-It exists in two versions, both living in the same git repository.
+A multi-agent LLM pipeline for business documents, written in Java with Spring Boot and Spring AI and running on local models (Ollama).
+It reads invoices and receipts from emails, PDFs and Excel attachments. Cooperating agents analyse them and send the findings by email.
+The same document index answers questions over RAG and is exposed to AI coding agents as an MCP tool.
+
+## What it does
+
+- **Multi-agent pipeline** (`POST /api/pipeline/run`): three agents process an uploaded invoice:
+  - **Ingestor** summarizes the documents;
+  - **Analyst** extracts line items and totals and lists anomalies;
+  - **Editor** reviews the analysis against the source and drafts an email, which is sent over SMTP.
+- **Deterministic checks on LLM output**: the model only reads numbers off the document. Sums, total comparisons and duplicate lines are computed in code (`ArithmeticCheck`).
+- **Persistent, asynchronous runs**: each run is a state machine stored in Postgres. The endpoint answers `202 Accepted`, and progress is polled via `GET /api/pipeline/runs/{id}`. Runs interrupted by a restart are marked `FAILED`.
+- **RAG chat** (`POST /api/chat`, `POST /api/chat/stream`): retrieval from pgvector, conversation memory in Postgres, token streaming over SSE.
+- **Document ingestion** (`POST /api/documents/ingest`): parsers for emails (with PDF and Excel attachments), PDFs and Excel files, plus chunking and embeddings.
+- **MCP server** (`/mcp`, Streamable HTTP): a read-only `search_documents` tool over the document index. Claude Code connects to it through the project's `.mcp.json`.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U[Client] -->|POST /api/pipeline/run| PC[PipelineController]
+    PC -->|202 + run id| U
+    PC --> Q[[Single-thread queue]]
+    Q --> O[PipelineOrchestrator<br/>state machine]
+    O --> I[IngestorAgent]
+    O --> A[AnalystAgent]
+    O --> C[ArithmeticCheck<br/>plain code]
+    O --> E[EditorAgent<br/>Reflection]
+    E -. rejected, max 2 re-analyses .-> A
+    O --> N[EmailNotifier] --> M[(SMTP / Mailpit)]
+    O --> R[(Postgres<br/>pipeline_run jsonb)]
+
+    U -->|POST /api/chat| CH[ChatService<br/>RAG + memory]
+    U -->|POST /api/documents/ingest| ING[IngestionService<br/>parse, chunk, embed]
+    ING --> V[(pgvector)]
+    CH --> V
+    MCP[MCP client<br/>e.g. Claude Code] -->|search_documents| T[DocumentSearchTool] --> V
+
+    I & A & E & CH --> L[Ollama<br/>qwen3.5:4b]
+    ING --> EM[Ollama<br/>nomic-embed-text]
+```
+
+Pipeline stages:
+
+```text
+INGEST -> ANALYZE -> REVIEW -> WRITE_EMAIL -> NOTIFY -> COMPLETED
+             ^          |
+             +----------+  Editor rejected: re-analyse (max 2 times)
+any stage fails -> FAILED (failed stage, error, partial results kept)
+```
+
+Agentic patterns used: **Supervisor-Worker** (orchestrator and agents), **Reflection** (the Editor reviews the Analyst, with a bounded number of rounds), **tool calling / ReAct** (`CalculatorTool`), and **"LLM extracts, code computes"**.
+
+## Tech stack
+
+Java 25, Spring Boot 4.1, Spring AI 2.0, Ollama (`qwen3.5:4b`, `nomic-embed-text`), PostgreSQL 17 + pgvector, Flyway, MCP (Streamable HTTP), Apache PDFBox, Apache POI, Jakarta Mail, JUnit 5, Mockito.
+
+## Running locally
+
+Prerequisites: JDK 25, Maven, PostgreSQL with the pgvector extension, [Ollama](https://ollama.com), and [Mailpit](https://mailpit.axllent.org) as the local SMTP server.
+
+```bash
+ollama pull qwen3.5:4b
+ollama pull nomic-embed-text
+createdb llm_caller
+psql -d llm_caller -c "create extension if not exists vector;"
+mailpit                                   # SMTP on :1025, web UI on http://localhost:8025
+
+SPRING_DATASOURCE_USERNAME=$USER mvn spring-boot:run
+```
+
+Tables are created at startup by Spring AI and Flyway. Connection settings are in `src/main/resources/application.properties`.
+
+Try it in another terminal:
+
+```bash
+# multi-agent pipeline on an invoice with planted anomalies
+ID=$(curl -s -F file=@src/test/resources/invoice-with-anomalies.eml localhost:8080/api/pipeline/run | jq -r .id)
+curl -s localhost:8080/api/pipeline/runs/$ID | jq '{stage, analysis, reviews}'
+
+# RAG: index a document, then ask about it
+curl -F file=@src/test/resources/contoso-cloud-receipt.eml localhost:8080/api/documents/ingest
+curl -s -X POST localhost:8080/api/chat -H 'Content-Type: application/json' \
+  -d '{"message":"How much did I pay Contoso Cloud and what is the receipt number?"}'
+
+# MCP: start Claude Code from the repo root, it connects to /mcp via .mcp.json
+claude
+```
+
+A pipeline run takes a few minutes on a laptop with a 4B local model.
+
+Tests (no Ollama or Postgres needed):
+
+```bash
+mvn clean test
+```
+
+The test fixtures in `src/test/resources` are synthetic: the companies, people and addresses in them are made up.
+
+## Documentation
+
+[docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) explains how the parts work: ingestion and embeddings, what is stored in pgvector, chat memory and streaming, the MCP server, the pipeline state machine, and known limitations.
+
+## Two versions in one repository
+
+The project was built in two stages. First it was written without frameworks, then moved to Spring.
 
 | Version | Where | What's inside |
 | --- | --- | --- |
-| **Vanilla** (no frameworks) | tag `vanilla-java` | `DocumentIndex` on LangChain4j + `InMemoryEmbeddingStore`, `RagChatbot` (CLI), STDIO MCP server, everything wired with `new` |
-| **Spring** (current) | branch `main` | Spring Boot + Spring AI, beans, `VectorStore` (pgvector), REST, MCP via `@McpTool` |
-
-How it all works inside (why documents are ingested, why Ollama is needed for ingestion, what's stored in pgvector, how the MCP server is called): see [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
-
-## Switching between versions
-
-The working tree must be clean before any switch:
+| **Vanilla** (no frameworks) | tag `vanilla-java` | LangChain4j with an in-memory embedding store, CLI `RagChatbot`, STDIO MCP server, everything wired with `new` |
+| **Spring** (current) | branch `main` | Spring Boot + Spring AI, pgvector, REST, MCP via `@McpTool`, multi-agent pipeline |
 
 ```bash
-git status --short          # empty = safe to switch
+git switch --detach vanilla-java    # browse the vanilla version (read-only)
+git switch main                     # back to the Spring version
+
+git worktree add ../llm-caller-vanilla vanilla-java   # both versions side by side
+git worktree remove ../llm-caller-vanilla
+
+git diff vanilla-java --stat        # what changed between the versions
 ```
 
-If there are uncommitted changes, either `git commit` or `git stash` them (restore with `git stash pop`).
+To change the vanilla version, create a branch first: `git switch -c vanilla-fixes vanilla-java`.
 
-### View the vanilla version
+## License
 
-```bash
-git switch --detach vanilla-java    # working tree = the tag's state (read-only browsing)
-mvn clean test                      # build and verify
-```
-
-### Back to the Spring version
-
-```bash
-git switch main
-```
-
-### Both versions at once, in two directories
-
-Handy for comparing code in the IDE without switching anything:
-
-```bash
-git worktree add ../llm-caller-vanilla vanilla-java   # create a second directory with the vanilla version
-git worktree list                                     # list all working directories
-git worktree remove ../llm-caller-vanilla             # remove it when no longer needed (no commits are lost)
-```
-
-### Take a single file from the other version without switching
-
-```bash
-git show vanilla-java:src/main/java/com/example/DocumentIndex.java    # print to the terminal
-git restore --source=vanilla-java -- src/main/java/com/example/RagChatbot.java   # put it into the current tree
-```
-
-### Compare versions
-
-```bash
-git diff vanilla-java --stat                                # list of changed files
-git diff vanilla-java -- src/main/java/com/example/DocumentIndex.java   # a single file
-```
-
-## Making changes to the vanilla version
-
-`git switch --detach` is a browsing mode: commits made in it are easy to lose. Create a branch for changes:
-
-```bash
-git switch -c vanilla-fixes vanilla-java
-```
-
-## Running
-
-```bash
-mvn clean test                # tests
-mvn spring-boot:run           # Spring version (needs Postgres + Ollama, see application.properties)
-claude                        # Claude Code from the repo root picks up the MCP server from .mcp.json
-```
+[MIT](LICENSE)
