@@ -1,0 +1,24 @@
+package io.github.ip888.docpipeline.document;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.text.PDFTextStripper;
+import org.springframework.stereotype.Component;
+
+@Component
+public class PdfDocumentParser {
+    public List<DocumentRecord> parsePdfDocumentToRecords(InputStream input, String sourceName) throws IOException {
+        byte[] bytes = input.readAllBytes();
+        try (PDDocument document = Loader.loadPDF(bytes)) {
+            String text = new PDFTextStripper().getText(document);
+            return List.of(
+                    new DocumentRecord(UUID.randomUUID().toString(), "PDF", sourceName, sourceName, text, Map.of()));
+        }
+    }
+}

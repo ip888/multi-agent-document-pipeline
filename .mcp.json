@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "llm-caller": {
+    "document-pipeline": {
       "type": "http",
       "url": "http://localhost:8080/mcp"
     }

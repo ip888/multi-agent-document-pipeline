@@ -118,7 +118,7 @@ Annotations are hints telling the client how cautiously to treat the tool. The c
 The repository root contains `.mcp.json`, the project-scoped MCP config, kept in git:
 
 ```json
-{ "mcpServers": { "llm-caller": { "type": "http", "url": "http://localhost:8080/mcp" } } }
+{ "mcpServers": { "document-pipeline": { "type": "http", "url": "http://localhost:8080/mcp" } } }
 ```
 
 Claude Code reads it only from the directory it was started in, and only at startup. On first launch it asks whether to allow the project's server, which protects against untrusted configs in cloned repositories.
@@ -126,7 +126,7 @@ Claude Code reads it only from the directory it was started in, and only at star
 ```bash
 mvn spring-boot:run          # in one terminal
 claude                       # in another, from the repo root
-/mcp                         # llm-caller should be connected, with search_documents inside
+/mcp                         # document-pipeline should be connected, with search_documents inside
 ```
 
 If the approval was declined at some point, reset it with `claude mcp reset-project-choices`.

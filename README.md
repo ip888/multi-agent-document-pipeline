@@ -1,4 +1,4 @@
-# llm-caller
+# multi-agent-document-pipeline
 
 A multi-agent LLM pipeline for business documents, written in Java with Spring Boot and Spring AI and running on local models (Ollama).
 It reads invoices and receipts from emails, PDFs and Excel attachments. Cooperating agents analyse them and send the findings by email.
@@ -51,7 +51,18 @@ INGEST -> ANALYZE -> REVIEW -> WRITE_EMAIL -> NOTIFY -> COMPLETED
 any stage fails -> FAILED (failed stage, error, partial results kept)
 ```
 
-Agentic patterns used: **Supervisor-Worker** (orchestrator and agents), **Reflection** (the Editor reviews the Analyst, with a bounded number of rounds), **tool calling / ReAct** (`CalculatorTool`), and **"LLM extracts, code computes"**.
+Agentic patterns used: **Supervisor-Worker** (orchestrator and agents), **Reflection** (the Editor reviews the Analyst, with a bounded number of rounds) and **"LLM extracts, code computes"**. Tool calling in a ReAct loop is in the vanilla version (see below).
+
+Code layout (`io.github.ip888.docpipeline`):
+
+| Package | Contents |
+| --- | --- |
+| `document` | parsers for email, PDF and Excel; `DocumentRecord`; `TextChunker` |
+| `rag` | pgvector index, ingestion, RAG chat, their REST controllers |
+| `agent` | Ingestor, Analyst and Editor agents; `ArithmeticCheck`; the `Analysis`, `LineItem` and `Review` models |
+| `pipeline` | orchestrator state machine, `PipelineRun` and its Postgres repository, REST controller |
+| `mcp` | `search_documents` MCP tool |
+| `notify` | SMTP email notifier |
 
 ## Tech stack
 
@@ -109,15 +120,15 @@ The project was built in two stages. First it was written without frameworks, th
 
 | Version | Where | What's inside |
 | --- | --- | --- |
-| **Vanilla** (no frameworks) | tag `vanilla-java` | LangChain4j with an in-memory embedding store, CLI `RagChatbot`, STDIO MCP server, everything wired with `new` |
+| **Vanilla** (no frameworks) | tag `vanilla-java` | LangChain4j with an in-memory embedding store, CLI `RagChatbot`, tool calling (ReAct) with `CalculatorTool`, STDIO MCP server, everything wired with `new` |
 | **Spring** (current) | branch `main` | Spring Boot + Spring AI, pgvector, REST, MCP via `@McpTool`, multi-agent pipeline |
 
 ```bash
 git switch --detach vanilla-java    # browse the vanilla version (read-only)
 git switch main                     # back to the Spring version
 
-git worktree add ../llm-caller-vanilla vanilla-java   # both versions side by side
-git worktree remove ../llm-caller-vanilla
+git worktree add ../vanilla vanilla-java   # both versions side by side
+git worktree remove ../vanilla
 
 git diff vanilla-java --stat        # what changed between the versions
 ```
