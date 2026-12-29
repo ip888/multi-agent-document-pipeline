@@ -17,7 +17,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
@@ -85,16 +84,20 @@ class PipelineOrchestratorTest {
     }
 
     @Test
-    void reflectionLoopStopsAfterMaxRevisions() {
+    void reflectionLoopStopsAfterMaxRevisionsWithoutSendingEmail() {
         when(editor.review(anyList(), anyString())).thenReturn(REJECTED);
 
         PipelineRun run = orchestrator.run(new PipelineRun(DOCUMENTS));
 
-        assertEquals(Stage.COMPLETED, run.getStage());
+        assertEquals(Stage.FAILED, run.getStage());
+        assertEquals(Stage.REVIEW, run.getFailedStage());
+        assertFalse(run.isEmailSent());
+        assertNull(run.getEmailDraft());
         assertEquals(3, run.getReviews().size());
         assertEquals(2, run.getRevisions());
         verify(analyst, times(3)).analyze(anyString(), anyList(), anyList());
-        verify(editor).writeEmail(anyString(), anyString(), eq(REJECTED));
+        verify(editor, never()).writeEmail(anyString(), anyString(), any());
+        verify(notifier, never()).send(anyString());
     }
 
     @Test
