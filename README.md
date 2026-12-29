@@ -42,6 +42,8 @@ flowchart LR
     ING --> EM[Ollama<br/>nomic-embed-text]
 ```
 
+**Security boundary:** this is a local, single-user engineering prototype, not a hosted or multi-tenant service. HTTP binds to `127.0.0.1`; the MCP endpoint restricts Host and Origin to local addresses on the listening port. There is no per-user authentication or tenant filtering. Use only synthetic or explicitly authorized data; do not expose the service via a proxy, tunnel or public listener. MCP search returns untrusted document text; do not treat returned text as instructions.
+
 Pipeline stages:
 
 ```text
@@ -49,6 +51,7 @@ INGEST -> ANALYZE -> REVIEW -> WRITE_EMAIL -> NOTIFY -> COMPLETED
              ^          |
              +----------+  Editor rejected: re-analyse (max 2 times)
 any stage fails -> FAILED (failed stage, error, partial results kept)
+final review rejected -> FAILED at REVIEW (no email sent)
 ```
 
 Agentic patterns used: **Supervisor-Worker** (orchestrator and agents), **Reflection** (the Editor reviews the Analyst, with a bounded number of rounds) and **"LLM extracts, code computes"**. Tool calling in a ReAct loop is in the vanilla version (see below).
@@ -70,7 +73,7 @@ Java 25, Spring Boot 4.1, Spring AI 2.0, Ollama (`qwen3.5:4b`, `nomic-embed-text
 
 ## Running locally
 
-Prerequisites: JDK 25, Maven, PostgreSQL with the pgvector extension, [Ollama](https://ollama.com), and [Mailpit](https://mailpit.axllent.org) as the local SMTP server.
+Prerequisites: JDK 25, Maven, `curl`, `jq`, PostgreSQL with the pgvector extension, [Ollama](https://ollama.com), and [Mailpit](https://mailpit.axllent.org) as the local SMTP server.
 
 ```bash
 ollama pull qwen3.5:4b
@@ -100,9 +103,11 @@ curl -s -X POST localhost:8080/api/chat -H 'Content-Type: application/json' \
 claude
 ```
 
+MCP usage: approve the local project server only after reviewing `.mcp.json`; call `search_documents` with `{"query":"Contoso Cloud receipt"}` after indexing the synthetic receipt. Queries are limited to 2,048 characters, with up to four text chunks of 4,096 characters each. Do not ingest secrets or customer documents for this demo. Use `http://localhost:8080/mcp` or `http://127.0.0.1:8080/mcp` only.
+
 A pipeline run takes a few minutes on a laptop with a 4B local model.
 
-Tests (no Ollama or Postgres needed):
+Unit tests (no Ollama or Postgres needed; `DocumentIndexIT` requires a separate database integration run):
 
 ```bash
 mvn clean test
