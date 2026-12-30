@@ -9,6 +9,8 @@ import io.github.ip888.docpipeline.agent.Review;
 import io.github.ip888.docpipeline.document.DocumentRecord;
 import io.github.ip888.docpipeline.notify.EmailNotifier;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
@@ -58,7 +60,13 @@ public class PipelineOrchestrator {
     }
 
     public PipelineRun submit(List<DocumentRecord> documents) {
-        PipelineRun run = new PipelineRun(List.copyOf(documents));
+        // Freeze both the document list and mutable metadata before asynchronous handoff.
+        var snapshot = documents.stream()
+                .map(doc -> new DocumentRecord(doc.id(), doc.sourceType(), doc.sourceName(),
+                        doc.title(), doc.content(), doc.metadata() == null ? null
+                                : Collections.unmodifiableMap(new LinkedHashMap<>(doc.metadata()))))
+                .toList();
+        PipelineRun run = new PipelineRun(snapshot);
         repository.save(run);
         try {
             executor.execute(() -> run(run));
@@ -110,7 +118,13 @@ public class PipelineOrchestrator {
             case REVIEW -> {
                 Review review = editorAgent.review(run.getDocuments(), run.getAnalysis().toMarkdown());
                 run.getReviews().add(review);
-                yield review.approved() || run.getRevisions() >= MAX_REVISIONS ? Stage.WRITE_EMAIL : Stage.ANALYZE;
+                if (review.approved()) {
+                    yield Stage.WRITE_EMAIL;
+                }
+                if (run.getRevisions() >= MAX_REVISIONS) {
+                    throw new IllegalStateException("Review rejected after maximum revisions; notification withheld");
+                }
+                yield Stage.ANALYZE;
             }
             case WRITE_EMAIL -> {
                 run.setEmailDraft(editorAgent.writeEmail(run.getSummary(), run.getAnalysis().toMarkdown(),
