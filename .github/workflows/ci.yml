@@ -18,3 +18,103 @@ jobs:
           distribution: temurin
           java-version: '25'
       - run: mvn -B -ntp clean test
+
+  local-integration:
+    # Avoid duplicate push/PR integration jobs and untrusted fork runs.
+    if: (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:55432/pipeline_ci
+      SPRING_DATASOURCE_USERNAME: pipeline_ci
+      SPRING_DATASOURCE_PASSWORD: ""
+      SPRING_AI_OLLAMA_BASE_URL: http://127.0.0.1:11434
+      SPRING_AI_OLLAMA_CHAT_MODEL: qwen3.5:4b
+      SPRING_AI_OLLAMA_EMBEDDING_MODEL: nomic-embed-text
+      SPRING_MAIL_HOST: 127.0.0.1
+      SPRING_MAIL_PORT: "1"
+      SERVER_ADDRESS: 127.0.0.1
+      SERVER_PORT: "18080"
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Real Postgres, embedding, MCP and RAG acceptance (synthetic fixture only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export OLLAMA_MODELS="$RUNNER_TEMP/pipeline-models"
+          ollama_pid=
+          app_pid=
+          cleanup() {
+            if [ -n "$app_pid" ]; then kill -- "-$app_pid" 2>/dev/null || true; fi
+            if [ -n "$ollama_pid" ]; then kill -- "-$ollama_pid" 2>/dev/null || true; fi
+            docker rm -f pipeline-ci-postgres >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          echo "Revision: $(git rev-parse HEAD)"
+          uname -a
+          free -h
+          df -h "$RUNNER_TEMP"
+          docker run -d --rm --name pipeline-ci-postgres \
+            -p 127.0.0.1:55432:5432 \
+            -e POSTGRES_USER=pipeline_ci -e POSTGRES_DB=pipeline_ci \
+            -e POSTGRES_HOST_AUTH_METHOD=trust pgvector/pgvector:0.8.7-pg17
+          docker image inspect pgvector/pgvector:0.8.7-pg17 --format '{{json .RepoDigests}}'
+          for i in $(seq 1 60); do
+            if docker exec pipeline-ci-postgres pg_isready -h 127.0.0.1 -U pipeline_ci -d pipeline_ci; then break; fi
+            sleep 2
+          done
+          docker exec pipeline-ci-postgres psql -v ON_ERROR_STOP=1 -U pipeline_ci -d pipeline_ci -c 'CREATE EXTENSION IF NOT EXISTS vector'
+          docker exec pipeline-ci-postgres psql -v ON_ERROR_STOP=1 -U pipeline_ci -d pipeline_ci -c 'SELECT version(); SELECT extversion FROM pg_extension WHERE extname = '\''vector'\'''
+          mkdir -p "$RUNNER_TEMP/ollama"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 420 \
+            https://github.com/ollama/ollama/releases/download/v0.40.26/ollama-linux-amd64.tar.zst \
+            -o "$RUNNER_TEMP/ollama.tar.zst"
+          echo "af4d3fd9162092b20626fcf1c28903d45fffe4b32a58a10343121467122a802d  $RUNNER_TEMP/ollama.tar.zst" | sha256sum -c -
+          tar --zstd -xf "$RUNNER_TEMP/ollama.tar.zst" -C "$RUNNER_TEMP/ollama"
+          rm "$RUNNER_TEMP/ollama.tar.zst"
+          OLLAMA="$RUNNER_TEMP/ollama/bin/ollama"
+          setsid "$OLLAMA" serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          ollama_pid=$!
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 3 http://127.0.0.1:11434/api/version; then break; fi
+            kill -0 "$ollama_pid"
+            sleep 2
+          done
+          curl -fsS --max-time 3 http://127.0.0.1:11434/api/version
+          timeout 600 "$OLLAMA" pull nomic-embed-text
+          timeout 600 "$OLLAMA" pull qwen3.5:4b
+          # Record actual model manifest digests, not just mutable model tags.
+          curl -fsS --max-time 10 http://127.0.0.1:11434/api/tags | jq -e '.models | map({name,digest,size})'
+          mvn -B -ntp -Dtest=DocumentIndexIT test
+          setsid mvn -B -ntp spring-boot:run > "$RUNNER_TEMP/pipeline.log" 2>&1 &
+          app_pid=$!
+          ready=false
+          for i in $(seq 1 90); do
+            status=$(curl -s --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/api/pipeline/runs/00000000-0000-0000-0000-000000000000 || true)
+            if [ "$status" = 404 ]; then ready=true; break; fi
+            kill -0 "$app_pid" || break
+            sleep 2
+          done
+          if [ "$ready" != true ]; then tail -n 100 "$RUNNER_TEMP/pipeline.log"; exit 1; fi
+          curl -fsS --max-time 180 -F file=@src/test/resources/contoso-cloud-receipt.eml \
+            http://127.0.0.1:18080/api/documents/ingest | jq -e 'type == "number" and . > 0'
+          python3 tools/mcp-smoke.py --port 18080 --synthetic-search
+          # One actual chat inference using the same application, not a mocked agent.
+          # No pipeline submission while PR #1 lacks default dry-run notification.
+          curl -fsS --max-time 240 -H 'Content-Type: application/json' \
+            -d '{"message":"What is the Contoso Cloud receipt number and amount paid in USD? Return just the receipt number and amount."}' \
+            http://127.0.0.1:18080/api/chat | jq -e '.answer | type == "string" and contains("4100-2291") and contains("23.42")'
+          echo "PASS: real local RAG inference returned both known fixture values"
+          echo "Not a multi-agent pipeline E2E, production benchmark, or tenant security test."
