@@ -1,13 +1,13 @@
 name: CI
 on:
   push:
-    branches: [main, 'hardening/**']
+    branches: [main]
   pull_request:
 permissions:
   contents: read
 jobs:
   unit-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -17,9 +17,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: maven
+          cache-dependency-path: pom.xml
       - run: mvn -B -ntp clean test
 
   local-integration:
+    needs: unit-tests
     # Avoid duplicate push/PR integration jobs and untrusted fork runs.
     if: (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
@@ -47,6 +50,26 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: maven
+          cache-dependency-path: pom.xml
+      - name: Resolve and compile before provisioning model services
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/maven-preflight.log"
+          for attempt in 1 2 3; do
+            if mvn -B -ntp -U test-compile 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            # Retry only an explicit rate-limit failure from Maven Central.
+            if [ "$attempt" -eq 3 ] || ! grep -E '\[ERROR\].*repo\.maven\.apache\.org.*(HTTP Status: 429|status code: 429|status: 429)' "$log" >/dev/null; then
+              exit 1
+            fi
+            delay=$((30 * attempt + RANDOM % 11))
+            echo "Maven Central rate limited preflight; retrying in ${delay}s"
+            sleep "$delay"
+          done
+          exit 1
       - name: Real Postgres, embedding, MCP and RAG acceptance (synthetic fixture only)
         shell: bash
         run: |
