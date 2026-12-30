@@ -6,7 +6,8 @@ as described in README.md, then run:
     python3 tools/mcp-smoke.py --port 8080
 
 Checks the configured legacy Streamable HTTP transport (not MCP 2026-07-28).
-Does not read documents, change state in the application database, or send mail.
+By default does not read documents. --synthetic-search also verifies retrieval
+of the pre-indexed, repository-provided Contoso receipt (no writes or email).
 Never run this against a public endpoint or a real customer database.
 """
 import argparse
@@ -14,9 +15,9 @@ import http.client
 import json
 
 
-def post(port, message, *, session=None, version=None, origin=None, host=None):
+def post(port, message, *, session=None, version=None, origin=None, host=None, timeout=15):
     body = json.dumps(message).encode("utf-8")
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         headers = {
             "Host": host or f"127.0.0.1:{port}",
@@ -37,7 +38,9 @@ def post(port, message, *, session=None, version=None, origin=None, host=None):
             return status, sid, None
         content_type = response.getheader("Content-Type", "")
         if "application/json" in content_type:
-            return status, sid, json.loads(response.read(1024 * 1024 + 1))
+            raw = response.read(1024 * 1024 + 1)
+            require(len(raw) <= 1024 * 1024, "MCP JSON response within 1 MiB")
+            return status, sid, json.loads(raw)
         if "text/event-stream" not in content_type:
             raise RuntimeError(f"Unexpected response type: {content_type}")
         # SSE events may contain multiple data lines and unrelated notifications.
@@ -76,6 +79,8 @@ def result_of(status, response, request_id):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--synthetic-search", action="store_true",
+                        help="verify retrieval of the pre-indexed synthetic Contoso receipt")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
@@ -106,7 +111,25 @@ def main():
     schema = matches[0].get("inputSchema", {})
     require(schema.get("properties", {}).get("query", {}).get("type") == "string"
             and "query" in schema.get("required", []), "query schema is required string")
-    print("Transport smoke test passed; data retrieval, auth and tenant isolation are not tested.")
+    if args.synthetic_search:
+        query = "Contoso Cloud receipt number 4100-2291 and amount paid"
+        status, _, payload = post(port, {
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": "search_documents", "arguments": {"query": query}},
+        }, session=session, version=version, timeout=120)
+        search_result = result_of(status, payload, 3)
+        require(isinstance(search_result, dict) and not search_result.get("isError", False),
+                "synthetic search completed without tool error")
+        content = search_result.get("content", [])
+        require(isinstance(content, list), "MCP search returned content blocks")
+        retrieved = "\n".join(block.get("text", "") for block in content
+                              if isinstance(block, dict) and block.get("type") == "text")
+        require("4100-2291" in retrieved and "23.42" in retrieved,
+                "synthetic receipt identifier and amount returned")
+        require(len(retrieved) <= 4 * 4096 + 1024, "search response bounded")
+        print("Transport and synthetic search passed; authentication and tenant isolation not tested.")
+    else:
+        print("Transport smoke test passed; retrieval, auth and tenant isolation not tested.")
 
 
 if __name__ == "__main__":
