@@ -17,5 +17,5 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - name: Mock-only orchestration tests
-        run: mvn -B -ntp -Dtest=PipelineOrchestratorTest,PipelineScalingTest,EmailNotifierTest test
+      - name: Full unit suite, including mock-only workload matrix
+        run: mvn -B -ntp clean test
