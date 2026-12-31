@@ -8,8 +8,9 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Exact extraction comparison for one explicitly formatted, pipe-delimited invoice.
+ * Exact extraction comparison for one explicitly formatted, zero-tax pipe-delimited invoice.
  * Other document formats retain the existing review path, not a source-verification claim.
+ * Only exact positive-quantity, nonnegative-price line arithmetic is supported.
  * No inference, external calls, or correction of the model output.
  */
 public final class SourceInvoiceCheck {
@@ -30,33 +31,44 @@ public final class SourceInvoiceCheck {
                 return List.of("Source invoice has multiple tables");
             List<LineItem> expected = new ArrayList<>();
             BigDecimal total = null, due = null;
-            boolean footer = false;
+            int footer = 0;
+            BigDecimal sum = BigDecimal.ZERO;
             for (String row : rows.subList(start + 1, rows.size())) {
                 if (row.isEmpty()) continue;
                 if (row.startsWith("Tax:")) {
-                    if (footer) throw new IllegalArgumentException();
-                    decimal(row.substring(4).strip());
-                    footer = true;
+                    if (footer != 0 || expected.isEmpty()
+                            || decimal(row.substring(4).strip()).signum() != 0)
+                        throw new IllegalArgumentException();
+                    footer = 1;
                 } else if (row.startsWith("Total:")) {
-                    if (total != null) throw new IllegalArgumentException();
+                    if (footer != 1) throw new IllegalArgumentException();
                     total = decimal(row.substring(6).strip());
-                    footer = true;
+                    footer = 2;
                 } else if (row.startsWith("Amount due:")) {
-                    if (due != null) throw new IllegalArgumentException();
+                    if (footer != 2) throw new IllegalArgumentException();
                     due = decimal(row.substring(11).strip());
-                    footer = true;
+                    footer = 3;
                 } else if (row.contains("|")) {
-                    if (footer) throw new IllegalArgumentException();
+                    if (footer != 0 || expected.size() >= 100) throw new IllegalArgumentException();
                     String[] parts = row.split("\\|", -1);
                     if (parts.length != 4 || parts[0].isBlank()) throw new IllegalArgumentException();
-                    expected.add(new LineItem(parts[0].strip(), decimal(parts[1].strip()),
-                            decimal(parts[2].strip()), decimal(parts[3].strip())));
-                } else if (!footer) {
+                    BigDecimal qty = decimal(parts[1].strip());
+                    BigDecimal price = decimal(parts[2].strip());
+                    BigDecimal amount = decimal(parts[3].strip());
+                    if (qty.signum() <= 0 || price.signum() < 0 || amount.signum() < 0
+                            || qty.multiply(price).compareTo(amount) != 0)
+                        return List.of("Source invoice line arithmetic is inconsistent or unsupported");
+                    sum = sum.add(amount);
+                    expected.add(new LineItem(parts[0].strip(), qty, price, amount));
+                } else {
+                    // A recognized table must not silently ignore an extra footer or row.
                     throw new IllegalArgumentException();
                 }
             }
-            if (expected.isEmpty() || total == null || due == null)
+            if (footer != 3 || total == null || due == null || expected.isEmpty())
                 return List.of("Source invoice table is incomplete");
+            if (!equal(sum, total) || !equal(sum, due))
+                return List.of("Source invoice totals do not reconcile");
             if (analysis == null || analysis.lineItems() == null ||
                     !counts(expected).equals(counts(analysis.lineItems())) ||
                     !equal(total, analysis.statedTotal()) || !equal(due, analysis.statedAmountDue()))
