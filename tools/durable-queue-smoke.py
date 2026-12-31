@@ -33,6 +33,9 @@ def claim():
 def checkpoint(i, fence, seq, ref, digest=HASH):
     return sql(f"select pipeline_job_checkpoint('{uuid(i)}',{fence},{seq},'{uuid(ref)}','{digest}');")
 
+def renew(i, fence, seconds):
+    return sql(f"select pipeline_job_renew('{uuid(i)}',{fence},{seconds});")
+
 def retry(i, fence, delay):
     return sql(f"select pipeline_job_retry('{uuid(i)}',{fence},{delay});")
 
@@ -48,14 +51,22 @@ def main():
     sql(enqueue(3, 101, 201, digest=OTHER_HASH), expect_error=True)
     assert sql("select count(*) from pipeline_job;") == "1"
     assert claim() == uuid(1) + ":1"
+    assert renew(1, 0, 120) == "f"
+    assert renew(1, 1, 120) == "t"
+    assert sql(f"select lease_until > clock_timestamp()+interval '90 seconds' from pipeline_job where id='{uuid(1)}';") == "t"
+    assert renew(1, 1, 1) == "t"
+    assert sql(f"select lease_until > clock_timestamp()+interval '90 seconds' from pipeline_job where id='{uuid(1)}';") == "t"
     assert checkpoint(1, 1, 1, 301) == "t"
     assert checkpoint(1, 1, 1, 301) == "t"
     assert checkpoint(1, 1, 1, 302) == "f"
     assert checkpoint(1, 1, 3, 303) == "f"
     expire(1)
+    assert renew(1, 1, 120) == "f"
     assert checkpoint(1, 1, 2, 302) == "f"
     assert retry(1, 1, 0) == "f"
     assert claim() == uuid(1) + ":2"
+    assert renew(1, 1, 120) == "f"
+    assert renew(1, 2, 120) == "t"
     assert sql(f"select checkpoint_seq from pipeline_job where id='{uuid(1)}';") == "1"
     assert checkpoint(1, 1, 2, 302) == "f"
     assert checkpoint(1, 2, 2, 302) == "t"
@@ -68,6 +79,7 @@ def main():
     assert sql("select pipeline_job_reap(1);") == "1"
     assert sql("select pipeline_job_reap(1);") == "0"
     assert sql(f"select status from pipeline_job where id='{uuid(1)}';") == "DEAD"
+    assert renew(1, 3, 60) == "f"
     # Different connections: a transaction holds the first claim open.
     assert sql(enqueue(4, 104, 204, attempts=1)) == uuid(4)
     assert sql(enqueue(5, 105, 205, attempts=1)) == uuid(5)
@@ -91,11 +103,12 @@ def main():
         holder.stdin.close()
         holder.stdout.close()
     assert claim() == ""
+    assert renew(999, 1, 60) == "f"
     assert retry(4, 1, 0) == "t"
     assert retry(5, 1, 0) == "t"
     assert sql("select count(*) from pipeline_job where status='DEAD';") == "3"
     assert sql("select count(*) from pipeline_job where status='LEASED';") == "0"
-    print("PASS: real PostgreSQL idempotency, bounded retries, checkpoint replay, stale fence, expired lease and concurrent SKIP LOCKED claims")
+    print("PASS: real PostgreSQL idempotency, bounded retries, checkpoint replay, stale fence, bounded heartbeat renewal, expired lease and concurrent SKIP LOCKED claims")
 
 if __name__ == "__main__":
     main()

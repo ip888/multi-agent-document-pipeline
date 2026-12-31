@@ -136,3 +136,24 @@ begin
     return affected;
 end;
 $$;
+
+-- Heartbeats do not issue a new fence or revive an expired lease. A worker
+-- must stop external work if renewal is refused. Use short transactions.
+create function pipeline_job_renew(p_id uuid, p_fence bigint, p_lease_seconds integer)
+returns boolean language plpgsql as $$
+declare job pipeline_job%rowtype;
+        checked_at timestamptz;
+begin
+    if p_lease_seconds is null or p_lease_seconds not between 1 and 900 then
+        raise exception 'lease must be 1..900 seconds' using errcode = '22023';
+    end if;
+    select * into job from pipeline_job where id = p_id for update;
+    if not found then return false; end if;
+    checked_at := clock_timestamp();
+    if job.status <> 'LEASED' or p_fence is null or job.fence <> p_fence
+        or job.lease_until <= checked_at then return false; end if;
+    update pipeline_job set lease_until = greatest(job.lease_until,
+        checked_at + make_interval(secs => p_lease_seconds)) where id = p_id;
+    return true;
+end;
+$$;
