@@ -1,0 +1,41 @@
+name: Durable terminal PostgreSQL contract
+on:
+  push:
+    branches: [feat/fenced-terminal-results]
+    paths:
+      - 'src/main/resources/db/migration/V[2-5]__*.sql'
+      - 'tools/fenced-terminal-smoke.py'
+      - '.github/workflows/durable-terminal-contract.yml'
+  pull_request:
+    paths:
+      - 'src/main/resources/db/migration/V[2-5]__*.sql'
+      - 'tools/fenced-terminal-smoke.py'
+      - '.github/workflows/durable-terminal-contract.yml'
+permissions:
+  contents: read
+jobs:
+  terminal-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify terminal storage on real disposable PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'docker rm -f pipeline-ci-postgres >/dev/null 2>&1 || true' EXIT
+          echo "Revision: $(git rev-parse HEAD)"
+          docker run -d --rm --name pipeline-ci-postgres \
+            -e POSTGRES_USER=pipeline_ci -e POSTGRES_DB=pipeline_terminal_ci \
+            -e POSTGRES_HOST_AUTH_METHOD=trust pgvector/pgvector:0.8.7-pg17
+          for i in $(seq 1 60); do
+            if docker exec pipeline-ci-postgres pg_isready -h 127.0.0.1 -U pipeline_ci -d pipeline_terminal_ci; then break; fi
+            sleep 1
+          done
+          docker exec pipeline-ci-postgres psql -X -v ON_ERROR_STOP=1 -U pipeline_ci -d pipeline_terminal_ci -c 'select version()'
+          for migration in V2__durable_job_storage V3__durable_batch_intake V4__fair_batch_dispatch V5__fenced_terminal_results; do
+            docker exec -i pipeline-ci-postgres psql -X -v ON_ERROR_STOP=1 -U pipeline_ci -d pipeline_terminal_ci < "src/main/resources/db/migration/${migration}.sql"
+          done
+          python3 tools/fenced-terminal-smoke.py
