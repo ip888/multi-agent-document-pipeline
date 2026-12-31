@@ -102,7 +102,13 @@ public class PipelineOrchestrator {
             case REVIEW -> {
                 Review review = editorAgent.review(run.getDocuments(), run.getAnalysis().toMarkdown());
                 run.getReviews().add(review);
-                yield review.approved() || run.getRevisions() >= MAX_REVISIONS ? Stage.WRITE_EMAIL : Stage.ANALYZE;
+                if (review.approved()) {
+                    yield Stage.WRITE_EMAIL;
+                }
+                if (run.getRevisions() >= MAX_REVISIONS) {
+                    throw new IllegalStateException("Review rejected after maximum revisions; notification withheld");
+                }
+                yield Stage.ANALYZE;
             }
             case WRITE_EMAIL -> {
                 run.setEmailDraft(editorAgent.writeEmail(run.getSummary(), run.getAnalysis().toMarkdown(),
