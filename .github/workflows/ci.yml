@@ -84,6 +84,12 @@ jobs:
             echo "FAIL: outdated Spring AI resolved dependency"; exit 1
           fi
           echo "PASS: resolved MCP versions for CVE-2026-59490 and CVE-2026-59493; not a full vulnerability scan"
+      - name: Check resolved Maven runtime advisories
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dscope=runtime -DoutputType=json -DoutputFile=target/runtime-dependencies.json
+          python3 tools/runtime-advisory-gate.py target/runtime-dependencies.json
       - name: Real Postgres, embedding, MCP and RAG acceptance (synthetic fixture only)
         shell: bash
         run: |
@@ -182,15 +188,21 @@ jobs:
           # One bounded oversized request, no repeated load or external endpoint.
           body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping",
                              "params": {"padding": "x" * (24 * 1024 * 1024)}}).encode()
-          conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
-          try:
-              conn.request("POST", "/mcp", body, {"Content-Type": "application/json",
-                           "Accept": "application/json, text/event-stream"})
-              response = conn.getresponse()
-              assert response.status == 413, f"expected HTTP 413; got {response.status}"
-              print("PASS: oversized MCP body rejected")
-          finally:
-              conn.close()
+          # curl handles an early final response while uploading, unlike sendall().
+          # A broken pipe alone is not accepted as evidence of HTTP 413.
+          import subprocess
+          result = subprocess.run(
+              ["curl", "--silent", "--show-error", "--noproxy", "*",
+               "--max-time", "30", "--expect100-timeout", "2",
+               "--header", "Content-Type: application/json",
+               "--header", "Accept: application/json, text/event-stream",
+               "--header", "Expect: 100-continue", "--data-binary", "@-",
+               "--output", "/dev/null", "--write-out", "%{http_code}",
+               f"http://127.0.0.1:{port}/mcp"],
+              input=body, capture_output=True, timeout=40, check=True)
+          status = result.stdout.decode("ascii").strip()
+          assert status == "413", f"expected HTTP 413; got {status}"
+          print("PASS: oversized MCP body rejected with HTTP 413")
           PY
           python3 tools/mcp-smoke.py --port 18080 --synthetic-search
           # One actual chat inference using the same application, not a mocked agent.
