@@ -6,6 +6,7 @@ import io.github.ip888.docpipeline.agent.ArithmeticCheck;
 import io.github.ip888.docpipeline.agent.EditorAgent;
 import io.github.ip888.docpipeline.agent.IngestorAgent;
 import io.github.ip888.docpipeline.agent.Review;
+import io.github.ip888.docpipeline.agent.SourceInvoiceCheck;
 import io.github.ip888.docpipeline.document.DocumentRecord;
 import io.github.ip888.docpipeline.notify.EmailNotifier;
 
@@ -116,7 +117,10 @@ public class PipelineOrchestrator {
                 yield Stage.REVIEW;
             }
             case REVIEW -> {
-                Review review = editorAgent.review(run.getDocuments(), run.getAnalysis().toMarkdown());
+                List<String> sourceIssues = SourceInvoiceCheck.check(run.getDocuments(), run.getAnalysis());
+                Review review = sourceIssues.isEmpty()
+                        ? editorAgent.review(run.getDocuments(), run.getAnalysis().toMarkdown())
+                        : new Review("Deterministic source comparison rejected extraction", false, sourceIssues);
                 run.getReviews().add(review);
                 if (review.approved()) {
                     yield Stage.WRITE_EMAIL;
