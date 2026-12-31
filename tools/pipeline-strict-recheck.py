@@ -92,7 +92,8 @@ def validate(state, entry):
         return "pipeline_failed_" + str(state.get("failedStage", "unknown"))
     if state.get("stage") != "COMPLETED":
         return "not_terminal"
-    if not state.get("reviews") or state["reviews"][-1].get("approved") is not True:
+    reviews = state.get("reviews")
+    if not isinstance(reviews, list) or not reviews or not isinstance(reviews[-1], dict) or reviews[-1].get("approved") is not True:
         return "review_not_approved"
     try:
         analysis = state["analysis"]
@@ -150,6 +151,9 @@ class OracleTests(unittest.TestCase):
                 self.assertEqual(validate(self.state, self.entry), "invalid_analysis")
     def test_no_approved_review(self):
         self.state["reviews"][-1]["approved"] = False
+        self.assertEqual(validate(self.state, self.entry), "review_not_approved")
+    def test_malformed_review(self):
+        self.state["reviews"] = [None]
         self.assertEqual(validate(self.state, self.entry), "review_not_approved")
     def test_failed_is_not_success(self):
         self.state["stage"] = "FAILED"
