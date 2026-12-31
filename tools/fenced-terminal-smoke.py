@@ -28,12 +28,16 @@ def finish(n, fence, seq, kind, value="synthetic result", expected_error=None):
 def main():
     assert sql("select current_database()") == DB
     assert sql("select count(*) from pipeline_job") == "0"
-    assert sql(f"select pipeline_batch_create('{uid(1)}',4,'{CONFIG}',3)") == uid(1)
-    for i in range(1,5):
-        payload = f"convert_to('Synthetic invoice {i}','UTF8')"
-        assert sql(f"select pipeline_batch_put('{uid(1)}',{i},'{uid(100+i)}',"
-                   f"{payload},encode(sha256({payload}),'hex'))") == uid(100+i)
-    assert sql(f"select pipeline_batch_seal('{uid(1)}')") == "4"
+    def batch(n, first, last):
+        count = last-first+1
+        assert sql(f"select pipeline_batch_create('{uid(n)}',{count},'{CONFIG}',3)") == uid(n)
+        for i in range(first,last+1):
+            payload = f"convert_to('Synthetic invoice {i}','UTF8')"
+            assert sql(f"select pipeline_batch_put('{uid(n)}',{i-first+1},'{uid(100+i)}',"
+                       f"{payload},encode(sha256({payload}),'hex'))") == uid(100+i)
+        assert sql(f"select pipeline_batch_seal('{uid(n)}')") == str(count)
+    # Isolate the expiring job so normal FIFO ordering cannot pick a different job.
+    batch(1,1,1)
     # Expired worker must not persist a result even before reclaim.
     def claim(seconds):
         return sql(f"select id || ':' || fence from pipeline_batch_claim('{CONFIG}',{seconds})")
@@ -52,6 +56,7 @@ def main():
     assert finish(101,2,1,"RESULT_RECORDED","conflicting result") == "f"
     assert sql("select count(*) from pipeline_job_result") == "1"
     assert sql("select used_bytes from pipeline_result_budget") == str(len("synthetic result"))
+    batch(2,2,4)
     assert claim(60) == uid(102)+":1"
     sql("update pipeline_result_budget set max_bytes=used_bytes where singleton")
     assert finish(102,1,0,"REVIEW_REJECTED",expected_error="quota exhausted") is None
@@ -65,10 +70,11 @@ def main():
     assert finish(104,1,0,"PROCESSING_FAILED") == "t"
     assert claim(60) == ""
     assert sql("select count(*) from pipeline_job where status='FINISHED' and lease_until is null") == "4"
-    assert sql("select recorded || ':' || review_rejected || ':' || processing_failed || ':' || cancelled "
+    assert sql("select sum(recorded) || ':' || sum(review_rejected) || ':' || sum(processing_failed) || ':' || sum(cancelled) "
                "from pipeline_batch_terminal_progress") == "1:1:1:1"
     assert sql("select used_bytes from pipeline_result_budget") == str(4*len("synthetic result"))
-    assert sql(f"select pipeline_batch_seal('{uid(1)}')") == "4"
+    assert sql(f"select pipeline_batch_seal('{uid(1)}')") == "1"
+    assert sql(f"select pipeline_batch_seal('{uid(2)}')") == "3"
     assert sql("select count(*) from pipeline_job_result") == "4"
     print("PASS: real PostgreSQL fenced terminal storage, expired/stale rejection, concurrent replay, quota rollback, dispositions and reseal; no inference or financial success claim")
 
