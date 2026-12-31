@@ -1,0 +1,17 @@
+name: Strict source oracle
+on:
+  pull_request:
+    paths:
+      - 'tools/pipeline-strict-recheck.py'
+      - '.github/workflows/strict-oracle.yml'
+permissions:
+  contents: read
+jobs:
+  offline-oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 tools/pipeline-strict-recheck.py --self-test
