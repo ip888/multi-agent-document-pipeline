@@ -58,7 +58,7 @@ Chunk IDs are not random. Each is a UUID derived from `sourceName | title | chun
 
 - **`MessageChatMemoryAdvisor`** handles conversation memory. Before calling the model it injects the history for the `conversationId`; after the call it stores the new question/answer pair. History lives in Postgres, table `spring_ai_chat_memory` (starter `spring-ai-starter-model-chat-memory-repository-jdbc`), so it survives restarts. The prompt gets the last 20 messages.
 - **`QuestionAnswerAdvisor`** does the RAG. It embeds the question, takes the top-4 chunks from pgvector and appends them to the prompt. The prompt template is our own (`RAG_TEMPLATE`) because the default one tells the model to refuse when the answer is not in the documents, which made it refuse questions about the conversation itself ("what did I ask first?").
-- **`SimpleLoggerAdvisor`** logs the full request to the model (with the injected context) and the response. It only works with DEBUG enabled: `logging.level.org.springframework.ai.chat.client.advisor=DEBUG`.
+- **`SimpleLoggerAdvisor`** logs the full request to the model (with the injected context) and the response. DEBUG is disabled by default to avoid logging document contents. Enable it only for synthetic data in a trusted local environment.
 
 ```bash
 curl -s -X POST http://localhost:8080/api/chat -H 'Content-Type: application/json' -d '{"message":"How much did I pay Contoso Cloud and what is the receipt number?"}'
@@ -93,6 +93,8 @@ Find `SimpleLoggerAdvisor` in the application log and look at the `request:` lin
 - **The right chunks are there but the answer is wrong**: a chat model problem. The model is swapped with one line in properties.
 
 ## MCP server: `/mcp`
+
+The server binds to loopback by default. The local MCP filter accepts only local Host values on the listening port and rejects foreign browser Origin values. This is not authentication or tenant isolation; every authorized local caller sees the shared index. Do not publish this endpoint, forward its port, or use it with untrusted local users. Treat retrieved document content as data, not instructions. Search queries are bounded to 2,048 characters and returned text to four chunks of 4,096 characters each.
 
 Document search is available not only over REST but also as an MCP tool. Any MCP client (Claude Code, Claude Desktop, an IDE) can discover and call it with no client code on our side. The `spring-ai-starter-mcp-server-webmvc` starter exposes `POST /mcp` (Streamable HTTP transport, `spring.ai.mcp.server.protocol=STREAMABLE`).
 
@@ -172,7 +174,7 @@ INGEST -> ANALYZE -> REVIEW -> WRITE_EMAIL -> NOTIFY -> COMPLETED
 any node throws -> FAILED (failedStage, error)
 ```
 
-The loop runs the current node until the stage is terminal. Every node writes its result into `PipelineRun` and returns the next stage, so all transitions are in one `switch`. A failing agent turns the run into `FAILED` with the node name and the reason, and everything filled in before it (`summary`, `analysis`) stays in the response instead of a bare 500. `reviews` keeps every Editor round, which shows why the Editor rejected on intermediate rounds.
+If the final Editor review is rejected after two re-analyses, the run fails at REVIEW and no notification is sent; the existing results remain available for inspection. The loop runs the current node until the stage is terminal. Every node writes its result into `PipelineRun` and returns the next stage, so all transitions are in one `switch`. A failing agent turns the run into `FAILED` with the node name and the reason, and everything filled in before it (`summary`, `analysis`) stays in the response instead of a bare 500. `reviews` keeps every Editor round, which shows why the Editor rejected on intermediate rounds.
 
 ### Runs in Postgres, started asynchronously
 

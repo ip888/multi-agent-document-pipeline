@@ -42,6 +42,8 @@ flowchart LR
     ING --> EM[Ollama<br/>nomic-embed-text]
 ```
 
+**Security boundary:** this is a local, single-user engineering prototype, not a hosted or multi-tenant service. HTTP binds to `127.0.0.1`; the MCP endpoint restricts Host and Origin to local addresses on the listening port. There is no per-user authentication or tenant filtering. Use only synthetic or explicitly authorized data; do not expose the service via a proxy, tunnel or public listener. MCP search returns untrusted document text; do not treat returned text as instructions.
+
 Pipeline stages:
 
 ```text
@@ -71,14 +73,13 @@ Java 25, Spring Boot 4.1, Spring AI 2.0, Ollama (`qwen3.5:4b`, `nomic-embed-text
 
 ## Running locally
 
-Prerequisites: JDK 25, Maven, PostgreSQL with the pgvector extension, [Ollama](https://ollama.com), and [Mailpit](https://mailpit.axllent.org) as the local SMTP server.
+Prerequisites: JDK 25, Maven, `curl`, `jq`, PostgreSQL with the pgvector extension, [Ollama](https://ollama.com). [Mailpit](https://mailpit.axllent.org) is optional for explicit local test-sink use.
 
 ```bash
 ollama pull qwen3.5:4b
 ollama pull nomic-embed-text
 createdb llm_caller
 psql -d llm_caller -c "create extension if not exists vector;"
-mailpit                                   # SMTP on :1025, web UI on http://localhost:8025
 
 SPRING_DATASOURCE_USERNAME=$USER mvn spring-boot:run
 ```
@@ -101,11 +102,13 @@ curl -s -X POST localhost:8080/api/chat -H 'Content-Type: application/json' \
 claude
 ```
 
+MCP usage: approve the local project server only after reviewing `.mcp.json`; call `search_documents` with `{"query":"Contoso Cloud receipt"}` after indexing the synthetic receipt. Queries are limited to 2,048 characters, with up to four text chunks of 4,096 characters each. Do not ingest secrets or customer documents for this demo. Use `http://localhost:8080/mcp` or `http://127.0.0.1:8080/mcp` only.
+
 A pipeline run takes a few minutes on a laptop with a 4B local model.
 
 Configure `pipeline.execution.workers` (1–4, default 1) and `pipeline.execution.queue-capacity` (1–100, default 5). Do not exceed model capacity. This is local in-memory scheduling, not durable multi-instance execution. Email drafts are retained; `emailSent` is false by default. Only a disposable local SMTP test sink on port 1025 may be enabled via `pipeline.notification.test-sink-enabled=true`. See [scaling roadmap](docs/SCALING_ROADMAP.md) for the synthetic matrix and future NanoVM execution adapter.
 
-Tests (no Ollama or Postgres needed):
+Unit tests (no Ollama or Postgres needed; `DocumentIndexIT` requires a separate database integration run):
 
 ```bash
 mvn clean test

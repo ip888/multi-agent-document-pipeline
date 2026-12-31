@@ -22,8 +22,12 @@ public class DocumentSearchTool {
             + "and return the most relevant text chunks for a natural-language query", annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false))
     public String searchDocuments(
             @McpToolParam(description = "Natural-language search query", required = true) String query) {
-        return documentIndex.search(query, 4).stream()
+        if (query == null || query.isBlank() || query.length() > 2048) {
+            throw new IllegalArgumentException("Query must contain 1 to 2048 characters");
+        }
+        return documentIndex.search(query.strip(), 4).stream()
                 .map(Document::getText)
+                .map(text -> text == null ? "" : text.substring(0, Math.min(text.length(), 4096)))
                 .collect(Collectors.joining("\n---\n"));
     }
 }
