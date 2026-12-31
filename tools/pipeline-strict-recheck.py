@@ -8,6 +8,7 @@ import argparse
 import collections
 import json
 import math
+import re
 import os
 import subprocess
 import tempfile
@@ -34,9 +35,12 @@ def req(*args):
 def money(cents):
     return Decimal(cents) / 100
 
-def fixture(index, batch):
-    key = f"BENCH-{batch}-{index:04d}"
-    lines = [(name, qty, cents + ((index * (j + 1)) % 37))
+def fixture(index, batch, negative=False):
+    key = f"BENCH-{batch}-{index:04d}" + ("-BAD" if negative else "")
+    names = [("Storage", "Network", "Compute", "Support", "Backup"),
+             ("Hosting", "Firewall", "Database", "Monitoring", "Archive"),
+             ("Licenses", "Bandwidth", "Processing", "Maintenance", "Recovery")]
+    lines = [(names[index % len(names)][j], 1 + (qty + index + j) % 5, cents + ((index * (j + 1)) % 37))
              for j, (name, qty, cents) in enumerate([
                   ("Storage", 2, 120), ("Network", 3, 80), ("Compute", 4, 125),
                   ("Support", 1, 210), ("Backup", 2, 175)])]
@@ -45,7 +49,8 @@ def fixture(index, batch):
     text = [f"Synthetic invoice {key}", "Currency: USD", "Item | Quantity | Unit price | Amount"]
     text += [f"{name} | {qty} | {money(cents):.2f} | {money(qty*cents):.2f}"
              for name, qty, cents in lines]
-    text += ["Tax: 0.00", f"Total: {total:.2f}", f"Amount due: {total:.2f}"]
+    stated = total + Decimal("0.01") if negative else total
+    text += ["Tax: 0.00", f"Total: {stated:.2f}", f"Amount due: {stated:.2f}"]
     message = EmailMessage(policy=SMTP)
     message["From"] = "billing@example.invalid"
     message["To"] = "accounts@example.invalid"
@@ -88,6 +93,13 @@ def evidence_rows(rows):
 def validate(state, entry):
     if state.get("emailSent") is not False:
         return "unexpected_email"
+    if entry.get("negative"):
+        reviews = state.get("reviews")
+        if (state.get("stage") == "FAILED" and state.get("failedStage") == "REVIEW"
+                and isinstance(reviews, list) and reviews and isinstance(reviews[-1], dict)
+                and reviews[-1].get("approved") is False and not state.get("emailDraft")):
+            return "expected_review_rejected"
+        return "negative_not_rejected_at_review"
     if state.get("stage") == "FAILED":
         return "pipeline_failed_" + str(state.get("failedStage", "unknown"))
     if state.get("stage") != "COMPLETED":
@@ -115,14 +127,22 @@ def validate(state, entry):
         return "invalid_analysis"
     if not isinstance(state.get("emailDraft"), str) or not state["emailDraft"].strip():
         return "missing_report"
-    return "strict_verified"
+    # Separate extraction/reconciliation from draft evidence. Check exact fixture
+    # token and decimal total, not full semantic accuracy of arbitrary prose.
+    draft = state["emailDraft"]
+    key = entry["key"]
+    identity = bool(re.search(r"(?<![\w-])" + re.escape(key) + r"(?![\w-])", draft))
+    total_present = bool(re.search(r"(?<![\d.])" + re.escape(f"{entry['total']:.2f}") + r"(?![\d.])", draft))
+    entry["oracle_evidence"]["draft_identity_present"] = identity
+    entry["oracle_evidence"]["draft_total_present"] = total_present
+    return "strict_verified" if identity and total_present else "draft_reference_mismatch"
 
 class OracleTests(unittest.TestCase):
     def setUp(self):
-        _, _, total, rows = fixture(1, 5)
-        self.entry = {"total": total, "rows": rows}
+        key, _, total, rows = fixture(1, 5)
+        self.entry = {"key": key, "total": total, "rows": rows}
         self.state = {"stage": "COMPLETED", "emailSent": False,
-                      "reviews": [{"approved": True}], "emailDraft": "synthetic draft",
+                      "reviews": [{"approved": True}], "emailDraft": f"Invoice {key}: USD {total:.2f}",
                       "analysis": {"lineItems": [
                           dict(item=n, quantity=str(q), unitPrice=str(p), amount=str(a))
                           for n, q, p, a in reversed(rows)],
@@ -131,7 +151,7 @@ class OracleTests(unittest.TestCase):
         self.assertEqual(validate(self.state, self.entry), "strict_verified")
     def test_equal_amount_wrong_quantity_and_price(self):
         row = self.state["analysis"]["lineItems"][0]
-        row["quantity"] = "1"
+        row["quantity"] = str(Decimal(row["quantity"]) + 1)
         row["unitPrice"] = row["amount"]
         self.assertEqual(validate(self.state, self.entry), "source_mismatch")
     def test_wrong_name(self):
@@ -169,12 +189,31 @@ class OracleTests(unittest.TestCase):
         self.state["stage"] = "REVIEW"
         self.assertEqual(validate(self.state, self.entry), "not_terminal")
 
+    def test_varied_fixtures(self):
+        _, _, _, a = fixture(1, 5)
+        _, _, _, b = fixture(2, 5)
+        self.assertNotEqual([x[0] for x in a], [x[0] for x in b])
+        self.assertNotEqual([x[1] for x in a], [x[1] for x in b])
+    def test_draft_binding(self):
+        self.state["emailDraft"] = f"Other invoice: USD {self.entry['total']:.2f}"
+        self.assertEqual(validate(self.state, self.entry), "draft_reference_mismatch")
+        self.state["emailDraft"] = f"Invoice {self.entry['key']}: USD 0.00"
+        self.assertEqual(validate(self.state, self.entry), "draft_reference_mismatch")
+    def test_negative_control(self):
+        self.entry["negative"] = True
+        self.assertEqual(validate(self.state, self.entry), "negative_not_rejected_at_review")
+        self.state.update(stage="FAILED", failedStage="REVIEW", reviews=[{"approved": False}], emailDraft=None)
+        self.assertEqual(validate(self.state, self.entry), "expected_review_rejected")
+        self.state["failedStage"] = "ANALYZE"
+        self.assertEqual(validate(self.state, self.entry), "negative_not_rejected_at_review")
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--count", required=True, type=int, choices=[1, 5, 10, 20])
     parser.add_argument("--seconds", type=int, default=3600)
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
+    target = args.count + 1  # one intentionally inconsistent negative invoice, separately scored
     if not 1 <= args.seconds <= 3600:
         raise ValueError("bounded time budget required")
     if (os.environ.get("PIPELINE_NOTIFICATION_TEST_SINK_ENABLED") != "false"
@@ -194,6 +233,7 @@ def main():
     stopped = False
     def record(entry, result, stage=None):
         result_row = {"fixture": entry["key"], "run_id": entry.get("id"),
+                      "expected_review_rejection": entry.get("negative", False),
                       "result": result, "terminal_stage": stage,
                       "elapsed_s": round(time.monotonic() - entry["start"], 3),
                       "observed_stages_s": entry.get("stages", {}),
@@ -203,12 +243,13 @@ def main():
             f.write(json.dumps(result_row) + "\n")
         print(json.dumps(result_row), flush=True)
     with tempfile.TemporaryDirectory() as tmp:
-        while time.monotonic() < deadline and (pending or (index < args.count and not stopped)):
+        while time.monotonic() < deadline and (pending or (index < target and not stopped)):
             peak_mem = max(peak_mem, memory_used_kib() or 0)
-            while len(pending) < 4 and index < args.count and not stopped and time.monotonic() + 40 < deadline:
+            while len(pending) < 4 and index < target and not stopped and time.monotonic() + 40 < deadline:
                 index += 1
-                key, data, total, rows = fixture(index, args.count)
-                entry = {"key": key, "total": total, "rows": rows, "start": time.monotonic(),
+                negative = index == target
+                key, data, total, rows = fixture(index, args.count, negative)
+                entry = {"key": key, "total": total, "rows": rows, "negative": negative, "start": time.monotonic(),
                          "stages": {}}
                 path = Path(tmp) / (key + ".eml")
                 path.write_bytes(data)
@@ -251,15 +292,20 @@ def main():
                 except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
                     # Stop admission but let existing accepted jobs drain if possible.
                     stopped = True
-            if pending or (index < args.count and not stopped):
+            if pending or (index < target and not stopped):
                 time.sleep(2)
     for entry in pending.values():
         record(entry, "unfinished_at_deadline_or_stop")
     elapsed = time.monotonic() - start
     counts = collections.Counter(row["result"] for row in results)
     verified = [row["elapsed_s"] for row in results if row["result"] == "strict_verified"]
+    positive = [row for row in results if not row["expected_review_rejection"]]
+    negative = [row for row in results if row["expected_review_rejection"]]
     summary = {
-        "oracle_schema": "strict-source-v1", "target": args.count, "attempted": index, "not_attempted": args.count-index,
+        "oracle_schema": "strict-source-v2", "target_positive": args.count, "target_negative": 1,
+        "attempted_positive": len(positive), "not_attempted_positive": args.count-len(positive),
+        "attempted_negative": len(negative), "negative_outcomes": dict(collections.Counter(row["result"] for row in negative)),
+        "source_verified_positive": sum(row["result"] in {"strict_verified", "draft_reference_mismatch", "missing_report"} for row in positive),
         "accepted_unique_ids": len(seen), "outcomes": dict(counts), "elapsed_s": round(elapsed, 3),
         "verified_per_min": round(len(verified)*60/elapsed, 3), "verified_p50_s": percentile(verified,.5),
         "verified_p95_s": percentile(verified,.95), "peak_client_inflight": peak_inflight,
@@ -269,7 +315,7 @@ def main():
     }
     (args.out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary), flush=True)
-    if len(verified) != args.count:
+    if len(verified) != args.count or counts["expected_review_rejected"] != 1:
         raise SystemExit(1)
 
 if __name__ == "__main__":
