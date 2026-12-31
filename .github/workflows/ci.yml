@@ -37,6 +37,7 @@ jobs:
       SPRING_APPLICATION_JSON: '{"spring":{"ai":{"mcp":{"server":{"streamable-http":{"max-sessions":2,"session-idle-timeout":"5m"}}}}}}'
       SPRING_MAIL_HOST: 127.0.0.1
       SPRING_MAIL_PORT: "1"
+      PIPELINE_NOTIFICATION_TEST_SINK_ENABLED: "false"
       SERVER_ADDRESS: 127.0.0.1
       SERVER_PORT: "18080"
       OLLAMA_HOST: 127.0.0.1:11434
@@ -206,9 +207,9 @@ jobs:
           PY
           python3 tools/mcp-smoke.py --port 18080 --synthetic-search
           # One actual chat inference using the same application, not a mocked agent.
-          # No pipeline submission while PR #1 lacks default dry-run notification.
           curl -fsS --max-time 240 -H 'Content-Type: application/json' \
             -d '{"message":"What is the Contoso Cloud receipt number and amount paid in USD? Return just the receipt number and amount."}' \
             http://127.0.0.1:18080/api/chat | jq -e '.answer | type == "string" and contains("4100-2291") and contains("23.42")'
           echo "PASS: real local RAG inference returned both known fixture values"
-          echo "Not a multi-agent pipeline E2E, production benchmark, or tenant security test."
+          python3 tools/pipeline-real-smoke.py
+          echo "Synthetic receipt acceptance only; not a production benchmark, durability or tenant security test."

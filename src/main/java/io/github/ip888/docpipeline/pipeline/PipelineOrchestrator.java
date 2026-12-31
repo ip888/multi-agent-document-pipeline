@@ -9,6 +9,8 @@ import io.github.ip888.docpipeline.agent.Review;
 import io.github.ip888.docpipeline.document.DocumentRecord;
 import io.github.ip888.docpipeline.notify.EmailNotifier;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
@@ -18,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
@@ -36,11 +39,18 @@ public class PipelineOrchestrator {
     private final ArithmeticCheck arithmeticCheck;
     private final EmailNotifier emailNotifier;
     private final PipelineRunRepository repository;
-    private final ExecutorService executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
-            new ArrayBlockingQueue<>(5), Thread.ofPlatform().name("pipeline-", 0).factory());
+    private final ExecutorService executor;
 
     public PipelineOrchestrator(IngestorAgent ingestorAgent, AnalystAgent analystAgent, EditorAgent editorAgent,
-            ArithmeticCheck arithmeticCheck, EmailNotifier emailNotifier, PipelineRunRepository repository) {
+            ArithmeticCheck arithmeticCheck, EmailNotifier emailNotifier, PipelineRunRepository repository,
+            @Value("${pipeline.execution.workers:1}") int workers,
+            @Value("${pipeline.execution.queue-capacity:5}") int queueCapacity) {
+        if (workers < 1 || workers > 4 || queueCapacity < 1 || queueCapacity > 100) {
+            throw new IllegalArgumentException("Expected 1-4 workers and 1-100 queued runs");
+        }
+        executor = new ThreadPoolExecutor(workers, workers, 0, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(queueCapacity), Thread.ofPlatform().name("pipeline-", 0).factory(),
+                new ThreadPoolExecutor.AbortPolicy());
         this.ingestorAgent = ingestorAgent;
         this.analystAgent = analystAgent;
         this.editorAgent = editorAgent;
@@ -50,7 +60,13 @@ public class PipelineOrchestrator {
     }
 
     public PipelineRun submit(List<DocumentRecord> documents) {
-        PipelineRun run = new PipelineRun(documents);
+        // Freeze both the document list and mutable metadata before asynchronous handoff.
+        var snapshot = documents.stream()
+                .map(doc -> new DocumentRecord(doc.id(), doc.sourceType(), doc.sourceName(),
+                        doc.title(), doc.content(), doc.metadata() == null ? null
+                                : Collections.unmodifiableMap(new LinkedHashMap<>(doc.metadata()))))
+                .toList();
+        PipelineRun run = new PipelineRun(snapshot);
         repository.save(run);
         try {
             executor.execute(() -> run(run));

@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -26,7 +27,12 @@ import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -45,7 +51,12 @@ class PipelineOrchestratorTest {
     private final EmailNotifier notifier = mock(EmailNotifier.class);
     private final PipelineRunRepository repository = mock(PipelineRunRepository.class);
     private final PipelineOrchestrator orchestrator =
-            new PipelineOrchestrator(ingestor, analyst, editor, new ArithmeticCheck(), notifier, repository);
+            new PipelineOrchestrator(ingestor, analyst, editor, new ArithmeticCheck(), notifier, repository, 1, 5);
+
+    @AfterEach
+    void shutdown() {
+        orchestrator.shutdown();
+    }
 
     @BeforeEach
     void stubHappyPath() {
@@ -126,5 +137,53 @@ class PipelineOrchestratorTest {
         verify(notifier, timeout(2000)).send(anyString());
         verify(repository, timeout(2000).times(6)).save(run);
         assertEquals(Stage.COMPLETED, run.getStage());
+    }
+    @Test
+    void boundedParallelExecutionRejectsWhenBothWorkersAndQueueAreFull() throws InterruptedException {
+        var parallel = new PipelineOrchestrator(ingestor, analyst, editor, new ArithmeticCheck(),
+                notifier, repository, 2, 1);
+        var entered = new CountDownLatch(2);
+        var release = new CountDownLatch(1);
+        var active = new AtomicInteger();
+        var peak = new AtomicInteger();
+        when(ingestor.summarize(anyList())).thenAnswer(invocation -> {
+            int count = active.incrementAndGet();
+            peak.accumulateAndGet(count, Math::max);
+            entered.countDown();
+            try {
+                if (!release.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("test release not received");
+                }
+                return "summary";
+            } finally {
+                active.decrementAndGet();
+            }
+        });
+        when(editor.review(anyList(), anyString())).thenReturn(APPROVED);
+        try {
+            PipelineRun first = parallel.submit(DOCUMENTS);
+            PipelineRun second = parallel.submit(DOCUMENTS);
+            assertTrue(entered.await(5, TimeUnit.SECONDS), "two runs must overlap");
+            PipelineRun queued = parallel.submit(DOCUMENTS);
+            assertThrows(RejectedExecutionException.class, () -> parallel.submit(DOCUMENTS));
+            assertEquals(2, peak.get());
+            release.countDown();
+            verify(repository, timeout(5000).times(6)).save(first);
+            verify(repository, timeout(5000).times(6)).save(second);
+            verify(repository, timeout(5000).times(6)).save(queued);
+            verify(notifier, times(3)).send(anyString());
+            assertEquals(2, peak.get());
+        } finally {
+            release.countDown();
+            parallel.shutdown();
+        }
+    }
+
+    @Test
+    void invalidExecutionLimitsFailFast() {
+        assertThrows(IllegalArgumentException.class, () -> new PipelineOrchestrator(
+                ingestor, analyst, editor, new ArithmeticCheck(), notifier, repository, 0, 5));
+        assertThrows(IllegalArgumentException.class, () -> new PipelineOrchestrator(
+                ingestor, analyst, editor, new ArithmeticCheck(), notifier, repository, 2, 101));
     }
 }
