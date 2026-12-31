@@ -121,6 +121,11 @@ jobs:
           done
           docker exec pipeline-ci-postgres psql -v ON_ERROR_STOP=1 -U pipeline_ci -d pipeline_ci -c 'CREATE EXTENSION IF NOT EXISTS vector'
           docker exec pipeline-ci-postgres psql -v ON_ERROR_STOP=1 -U pipeline_ci -d pipeline_ci -c 'SELECT version(); SELECT extversion FROM pg_extension WHERE extname = '\''vector'\'''
+          # Queue storage contract: separate disposable database, real PostgreSQL,
+          # no model calls, no SMTP, no access to the pipeline's application data.
+          docker exec pipeline-ci-postgres createdb -U pipeline_ci pipeline_queue_ci
+          docker exec -i pipeline-ci-postgres psql -X -v ON_ERROR_STOP=1 -U pipeline_ci -d pipeline_queue_ci < src/main/resources/db/migration/V2__durable_job_storage.sql
+          python3 tools/durable-queue-smoke.py
           mkdir -p "$RUNNER_TEMP/ollama"
           curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 420 \
             https://github.com/ollama/ollama/releases/download/v0.40.26/ollama-linux-amd64.tar.zst \
