@@ -27,8 +27,9 @@ begin
         raise exception 'invalid batch dispatch request' using errcode='22023';
     end if;
     select * into strict budget from pipeline_dispatch_budget where singleton for update;
-    if (select count(*) from pipeline_job
-        where status='LEASED' and lease_until > clock_timestamp()) >= budget.max_active then
+    if (select count(*) from pipeline_job j join pipeline_batch_item i on i.job_id=j.id
+        join pipeline_batch b on b.id=i.batch_id and b.status='SEALED'
+        where j.status='LEASED' and j.lease_until > clock_timestamp()) >= budget.max_active then
         return;
     end if;
     select b.id into chosen_batch from pipeline_batch b
@@ -68,7 +69,8 @@ begin
         raise exception 'lease must be 1..900 seconds' using errcode='22023';
     end if;
     select j.id into chosen from pipeline_job j
-    where not exists (select 1 from pipeline_batch_item i where i.job_id=j.id)
+    where not exists (select 1 from pipeline_batch_item i join pipeline_batch b on b.id=i.batch_id
+        where i.job_id=j.id and b.status='SEALED')
       and j.fence < j.max_attempts and (
         (j.status='QUEUED' and j.available_at <= clock_timestamp())
         or (j.status='LEASED' and j.lease_until <= clock_timestamp()))
