@@ -1,0 +1,162 @@
+name: Corrected strict-source real acceptance
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/strict-real-recheck.yml'
+  workflow_dispatch:
+    inputs:
+      count:
+        description: 'Positive invoices (one additional negative control)'
+        type: choice
+        options: ['1', '5', '10', '20']
+        default: '1'
+permissions:
+  contents: read
+concurrency:
+  group: corrected-strict-real-recheck
+  cancel-in-progress: false
+jobs:
+  batch:
+    if: github.event_name == 'workflow_dispatch' || (github.head_ref == 'feat/strict-recheck-varied-fixtures' && github.event.pull_request.head.repo.full_name == github.repository)
+    name: Real full pipeline with negative control
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RECHECK_COUNT: ${{ inputs.count || '1' }}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:55432/pipeline_ci
+      SPRING_DATASOURCE_USERNAME: pipeline_ci
+      SPRING_DATASOURCE_PASSWORD: ""
+      SPRING_AI_OLLAMA_BASE_URL: http://127.0.0.1:11434
+      SPRING_AI_OLLAMA_CHAT_MODEL: qwen3.5:4b
+      SPRING_AI_OLLAMA_EMBEDDING_MODEL: nomic-embed-text
+      SPRING_APPLICATION_JSON: '{"spring":{"ai":{"mcp":{"server":{"streamable-http":{"max-sessions":2,"session-idle-timeout":"5m"}}}}}}'
+      SPRING_MAIL_HOST: 127.0.0.1
+      SPRING_MAIL_PORT: "1"
+      PIPELINE_NOTIFICATION_TEST_SINK_ENABLED: "false"
+      SERVER_ADDRESS: 127.0.0.1
+      SERVER_PORT: "18080"
+      PIPELINE_EXECUTION_WORKERS: "1"
+      PIPELINE_EXECUTION_QUEUE_CAPACITY: "5"
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: pom.xml
+      - name: Validate offline oracle before real workload
+        run: python3 tools/pipeline-strict-recheck.py --self-test
+      - name: Resolve and compile before provisioning model services
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/maven-preflight.log"
+          for attempt in 1 2 3; do
+            if mvn -B -ntp -U test-compile 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            # Retry only an explicit rate-limit failure from Maven Central.
+            if [ "$attempt" -eq 3 ] || ! grep -E '\[ERROR\].*repo\.maven\.apache\.org.*(HTTP Status: 429|status code: 429|status: 429)' "$log" >/dev/null; then
+              exit 1
+            fi
+            delay=$((30 * attempt + RANDOM % 11))
+            echo "Maven Central rate limited preflight; retrying in ${delay}s"
+            sleep "$delay"
+          done
+          exit 1
+      - name: Real local pipeline, measured batch only
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/batch-evidence"
+          mkdir -p "$EVIDENCE"
+          { git rev-parse HEAD; uname -a; lscpu; free -h; java -version; } > "$EVIDENCE/environment.txt" 2>&1
+          cat "$EVIDENCE/environment.txt"
+          export OLLAMA_MODELS="$RUNNER_TEMP/pipeline-models"
+          ollama_pid=
+          app_pid=
+          cleanup() {
+            if [ -n "$app_pid" ]; then kill -- "-$app_pid" 2>/dev/null || true; fi
+            if [ -n "$ollama_pid" ]; then kill -- "-$ollama_pid" 2>/dev/null || true; fi
+            docker rm -f pipeline-ci-postgres >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          echo "Revision: $(git rev-parse HEAD)"
+          uname -a
+          free -h
+          df -h "$RUNNER_TEMP"
+          docker run -d --rm --name pipeline-ci-postgres \
+            -p 127.0.0.1:55432:5432 \
+            -e POSTGRES_USER=pipeline_ci -e POSTGRES_DB=pipeline_ci \
+            -e POSTGRES_HOST_AUTH_METHOD=trust pgvector/pgvector:0.8.7-pg17
+          docker image inspect pgvector/pgvector:0.8.7-pg17 --format '{{json .RepoDigests}}'
+          for i in $(seq 1 60); do
+            if docker exec pipeline-ci-postgres pg_isready -h 127.0.0.1 -U pipeline_ci -d pipeline_ci; then break; fi
+            sleep 2
+          done
+          docker exec pipeline-ci-postgres psql -v ON_ERROR_STOP=1 -U pipeline_ci -d pipeline_ci -c 'CREATE EXTENSION IF NOT EXISTS vector'
+          docker exec pipeline-ci-postgres psql -v ON_ERROR_STOP=1 -U pipeline_ci -d pipeline_ci -c 'SELECT version(); SELECT extversion FROM pg_extension WHERE extname = '\''vector'\'''
+          mkdir -p "$RUNNER_TEMP/ollama"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 420 \
+            https://github.com/ollama/ollama/releases/download/v0.40.26/ollama-linux-amd64.tar.zst \
+            -o "$RUNNER_TEMP/ollama.tar.zst"
+          echo "af4d3fd9162092b20626fcf1c28903d45fffe4b32a58a10343121467122a802d  $RUNNER_TEMP/ollama.tar.zst" | sha256sum -c -
+          tar --zstd -xf "$RUNNER_TEMP/ollama.tar.zst" -C "$RUNNER_TEMP/ollama"
+          rm "$RUNNER_TEMP/ollama.tar.zst"
+          OLLAMA="$RUNNER_TEMP/ollama/bin/ollama"
+          setsid "$OLLAMA" serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          ollama_pid=$!
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 3 http://127.0.0.1:11434/api/version; then break; fi
+            kill -0 "$ollama_pid"
+            sleep 2
+          done
+          curl -fsS --max-time 3 http://127.0.0.1:11434/api/version
+          timeout 600 "$OLLAMA" pull nomic-embed-text
+          timeout 600 "$OLLAMA" pull qwen3.5:4b
+          # Record actual model manifest digests, not just mutable model tags.
+          curl -fsS --max-time 10 http://127.0.0.1:11434/api/tags | jq -e '.models | map({name,digest,size})' | tee "$EVIDENCE/models.json"
+          setsid mvn -B -ntp spring-boot:run > "$RUNNER_TEMP/pipeline.log" 2>&1 &
+          app_pid=$!
+          ready=false
+          for i in $(seq 1 90); do
+            status=$(curl -s --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/api/pipeline/runs/00000000-0000-0000-0000-000000000000 || true)
+            if [ "$status" = 404 ]; then ready=true; break; fi
+            kill -0 "$app_pid" || break
+            sleep 2
+          done
+          if [ "$ready" != true ]; then tail -n 100 "$RUNNER_TEMP/pipeline.log"; exit 1; fi
+          rc=0
+          python3 tools/pipeline-strict-recheck.py --count "$RECHECK_COUNT" --seconds 3600 --out "$EVIDENCE/results" || rc=$?
+          # Count observed HTTP chat requests from Ollama access logs, not token counts or completed calls.
+          python3 - "$RUNNER_TEMP/ollama.log" "$EVIDENCE/ollama-requests.json" <<'PY'
+          import json, re, sys
+          from pathlib import Path
+          log = Path(sys.argv[1]).read_text(errors="replace")
+          chat = len(re.findall(r'POST\s+"?/api/chat(?:["\s?]|$)', log))
+          generate = len(re.findall(r'POST\s+"?/api/generate(?:["\s?]|$)', log))
+          result = {"observed_chat_http_requests": chat if chat else None,
+                    "observed_generate_http_requests": generate if generate else None,
+                    "note": "Access-log counts only, include errors; null if log pattern absent. Tokens unavailable."}
+          Path(sys.argv[2]).write_text(json.dumps(result, indent=2))
+          print(json.dumps(result))
+          PY
+          exit "$rc"
+      - name: Upload small synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: corrected-strict-real-recheck-${{ env.RECHECK_COUNT }}
+          path: ${{ runner.temp }}/batch-evidence/
+          if-no-files-found: warn
+          retention-days: 7
