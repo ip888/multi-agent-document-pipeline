@@ -186,4 +186,50 @@ class PipelineOrchestratorTest {
         assertThrows(IllegalArgumentException.class, () -> new PipelineOrchestrator(
                 ingestor, analyst, editor, new ArithmeticCheck(), notifier, repository, 2, 101));
     }
+
+    @Test
+    void sourceMismatchCannotBeApprovedByModelEvenWhenTotalsAgree() {
+        var documents = List.of(new DocumentRecord("synthetic", "email", "invoice.eml",
+                "Invoice", """
+                Item | Quantity | Unit price | Amount
+                VPS | 1 | 40.00 | 40.00
+                Tax: 0.00
+                Total: 40.00
+                Amount due: 40.00
+                """, java.util.Map.of()));
+        var wrong = new Analysis(List.of(new LineItem("VPS", new BigDecimal("2"),
+                new BigDecimal("20.00"), new BigDecimal("40.00"))),
+                new BigDecimal("40.00"), new BigDecimal("40.00"), List.of());
+        when(analyst.analyze(anyString(), anyList(), anyList())).thenReturn(wrong);
+        when(editor.review(anyList(), anyString())).thenReturn(APPROVED);
+        PipelineRun run = orchestrator.run(new PipelineRun(documents));
+        assertEquals(Stage.FAILED, run.getStage());
+        assertEquals(Stage.REVIEW, run.getFailedStage());
+        assertEquals(3, run.getReviews().size());
+        assertTrue(run.getReviews().stream().noneMatch(Review::approved));
+        assertNull(run.getEmailDraft());
+        verify(editor, never()).review(anyList(), anyString());
+        verify(notifier, never()).send(anyString());
+    }
+
+    @Test
+    void exactSourceCorrectionCanProceedThroughNormalReview() {
+        var documents = List.of(new DocumentRecord("synthetic", "email", "invoice.eml",
+                "Invoice", """
+                Item | Quantity | Unit price | Amount
+                VPS | 1 | 40.0 | 40
+                Tax: 0.00
+                Total: 40.0
+                Amount due: 40
+                """, java.util.Map.of()));
+        var wrong = new Analysis(ANALYSIS.lineItems(), new BigDecimal("41"),
+                new BigDecimal("40"), List.of());
+        when(analyst.analyze(anyString(), anyList(), anyList())).thenReturn(wrong, ANALYSIS);
+        when(editor.review(anyList(), anyString())).thenReturn(APPROVED);
+        PipelineRun run = orchestrator.run(new PipelineRun(documents));
+        assertEquals(Stage.COMPLETED, run.getStage());
+        assertEquals(2, run.getReviews().size());
+        assertFalse(run.getReviews().getFirst().approved());
+        verify(editor, times(1)).review(anyList(), anyString());
+    }
 }
