@@ -106,6 +106,26 @@ public class PipelineOrchestrator {
         executor.shutdownNow();
     }
 
+    // A durable worker uses the same actual agents and review rules, but never
+    // calls the notifier or writes the legacy unfenced pipeline_run table.
+    Stage executeDurableStage(PipelineRun run) {
+        Stage stage = run.getStage();
+        if (stage == Stage.WRITE_EMAIL || stage == Stage.NOTIFY) {
+            if (run.getReviews().isEmpty() || !run.getReviews().getLast().approved()
+                    || !SourceInvoiceCheck.check(run.getDocuments(), run.getAnalysis()).isEmpty()) {
+                throw new IllegalStateException("Durable review evidence rejected");
+            }
+        }
+        if (stage == Stage.NOTIFY) {
+            if (run.getEmailDraft() == null || run.getEmailDraft().isBlank()) {
+                throw new IllegalStateException("Missing durable draft");
+            }
+            run.setEmailSent(false);
+            return Stage.COMPLETED;
+        }
+        return execute(stage, run);
+    }
+
     private Stage execute(Stage stage, PipelineRun run) {
         return switch (stage) {
             case INGEST -> {
@@ -119,7 +139,7 @@ public class PipelineOrchestrator {
             case REVIEW -> {
                 List<String> sourceIssues = SourceInvoiceCheck.check(run.getDocuments(), run.getAnalysis());
                 Review review = sourceIssues.isEmpty()
-                        ? editorAgent.review(run.getDocuments(), run.getAnalysis().toMarkdown())
+                        ? editorAgent.review(run.getDocuments(), run.getAnalysis().toReviewMarkdown())
                         : new Review("Deterministic source comparison rejected extraction", false, sourceIssues);
                 run.getReviews().add(review);
                 if (review.approved()) {

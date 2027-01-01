@@ -12,7 +12,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 
 public class PipelineRun {
 
-    private final UUID id = UUID.randomUUID();
+    private final UUID id;
     private final List<DocumentRecord> documents;
     private Stage stage = Stage.INGEST;
     private String summary;
@@ -24,7 +24,12 @@ public class PipelineRun {
     private String error;
 
     public PipelineRun(List<DocumentRecord> documents) {
-        this.documents = documents;
+        this(UUID.randomUUID(), documents);
+    }
+
+    PipelineRun(UUID id, List<DocumentRecord> documents) {
+        this.id = java.util.Objects.requireNonNull(id);
+        this.documents = List.copyOf(documents);
     }
 
     public void fail(Stage stage, Exception e) {

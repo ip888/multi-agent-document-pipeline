@@ -156,7 +156,7 @@ jobs:
           timeout 600 "$OLLAMA" pull qwen3.5:4b
           # Record actual model manifest digests, not just mutable model tags.
           curl -fsS --max-time 10 http://127.0.0.1:11434/api/tags | jq -e '.models | map({name,digest,size})'
-          mvn -B -ntp -Dtest=DocumentIndexIT test
+          mvn -B -ntp -Dtest=DocumentIndexIT,DurableStageExecutionIT test
           setsid mvn -B -ntp spring-boot:run > "$RUNNER_TEMP/pipeline.log" 2>&1 &
           app_pid=$!
           ready=false
