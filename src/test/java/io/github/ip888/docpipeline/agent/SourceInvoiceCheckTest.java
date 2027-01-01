@@ -52,6 +52,25 @@ class SourceInvoiceCheckTest {
         assertFalse(check(TABLE, a).isEmpty());
     }
 
+    @Test void reviewEvidenceCanonicalizesEquivalentDecimalsWithoutRounding() {
+        var equivalent = new Analysis(List.of(
+                new LineItem("Network", new BigDecimal("3.00"), new BigDecimal("0.80"), new BigDecimal("2.40")),
+                new LineItem("Storage", new BigDecimal("2"), new BigDecimal("1.2500"), new BigDecimal("2.50"))),
+                new BigDecimal("4.900"), new BigDecimal("4.9"), List.of());
+        assertEquals(EXACT.toReviewMarkdown(), equivalent.toReviewMarkdown());
+        assertTrue(EXACT.toReviewMarkdown().contains("| Network | 3 | 0.80 | 2.40 |"));
+        var changed = new Analysis(List.of(EXACT.lineItems().getFirst(),
+                new LineItem("Storage", BigDecimal.ONE, new BigDecimal("2.50"), new BigDecimal("2.50"))),
+                EXACT.statedTotal(), EXACT.statedAmountDue(), List.of());
+        assertNotEquals(EXACT.toReviewMarkdown(), changed.toReviewMarkdown());
+        assertFalse(check(TABLE, changed).isEmpty());
+        var precise = new Analysis(List.of(new LineItem("Precise", BigDecimal.ONE,
+                new BigDecimal("0.801"), new BigDecimal("0.801"))),
+                new BigDecimal("0.801"), new BigDecimal("0.801"), List.of());
+        assertTrue(precise.toReviewMarkdown().contains("| Precise | 1 | 0.801 | 0.801 |"));
+        assertTrue(precise.toReviewMarkdown().contains("Stated total: 0.801"));
+    }
+
     @Test void otherFormatsAreNotClaimedAsSourceVerified() {
         assertTrue(check("Ordinary receipt without a supported table", EXACT).isEmpty());
     }
