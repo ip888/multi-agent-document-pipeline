@@ -21,7 +21,7 @@ public final class SourceInvoiceCheck {
     public static List<String> check(List<DocumentRecord> documents, Analysis analysis) {
         var matching = documents.stream().filter(d -> d.content() != null &&
                 d.content().lines().anyMatch(l -> l.strip().equals(HEADER))).toList();
-        if (matching.isEmpty()) return List.of();
+        if (matching.isEmpty()) return PdfChargeTableCheck.check(documents, analysis);
         if (matching.size() != 1 || documents.size() != 1)
             return List.of("Source invoice table is ambiguous across documents");
         try {

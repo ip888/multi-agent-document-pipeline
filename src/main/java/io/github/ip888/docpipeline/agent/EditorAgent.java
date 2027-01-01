@@ -34,6 +34,11 @@ public class EditorAgent {
                 In "verification", briefly:
                 1. Check that every line item in the table exists in the original, and nothing is missing.
                 2. Check that every listed anomaly is real, and that no real anomaly is missing.
+                Compare decimal numeric values, not spelling or trailing zeros (0.8 equals 0.80).
+                A zero tax or the absence of a tax column in the line table is not itself an anomaly.
+                Matching invoice and receipt copies of one charge are not additional line items.
+                For any objection name the concrete field and original evidence; do not invent footer values.
+                If a comparison cannot be established, reject for verification rather than guessing.
 
                 Set "approved" to true only if both checks pass.
                 Do not report duplicate or overlapping anomalies, wording or style as issues.

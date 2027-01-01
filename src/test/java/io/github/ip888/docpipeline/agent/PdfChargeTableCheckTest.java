@@ -1,0 +1,78 @@
+package io.github.ip888.docpipeline.agent;
+
+import io.github.ip888.docpipeline.document.DocumentRecord;
+import io.github.ip888.docpipeline.document.EmailDocumentParser;
+import io.github.ip888.docpipeline.document.ExcelDocumentParser;
+import io.github.ip888.docpipeline.document.PdfDocumentParser;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+class PdfChargeTableCheckTest {
+    private static BigDecimal d(String s) { return new BigDecimal(s); }
+    private static LineItem line(String name, String q, String p, String a) {
+        return new LineItem(name, d(q), d(p), d(a));
+    }
+
+    private static final List<LineItem> LINES = List.of(
+            line("Shared CPU VM shared-1x-256mb", "720", "0.002670", "1.92"),
+            line("Dedicated IPv4 address", "1", "2.00", "2"),
+            line("Volume storage", "40", "0.15", "6.00"),
+            line("Outbound data transfer (North America)", "120", "0.02", "2.40"),
+            line("Performance VM performance-2x", "100000", "0.000111", "11.10"));
+    private static Analysis analysis(List<LineItem> rows) {
+        return new Analysis(rows, d("23.42"), d("23.420"), List.of());
+    }
+
+    private List<DocumentRecord> realFixture() throws Exception {
+        try (var in = getClass().getClassLoader().getResourceAsStream("contoso-cloud-receipt.eml")) {
+            assertNotNull(in);
+            var records = new EmailDocumentParser(new ExcelDocumentParser(), new PdfDocumentParser())
+                    .parseEmailDocument(in, "receipt.eml");
+            assertEquals(3, records.size());
+            assertEquals(2, records.stream().filter(r -> r.sourceType().equals("PDF")).count());
+            // Verify the actual extracted PDFs hit the supported grammar, not a bypass.
+            assertTrue(records.stream().filter(r -> r.sourceType().equals("PDF"))
+                    .allMatch(r -> r.content().lines().anyMatch(l ->
+                            l.strip().matches("Description\\s+Qty\\s+x\\s+Unit price\\s+Amount"))));
+            return records;
+        }
+    }
+
+    @Test void actualPdfCopiesReconcileWithoutDuplicatingCharges() throws Exception {
+        var records = realFixture();
+        assertTrue(SourceInvoiceCheck.check(records, analysis(LINES)).isEmpty());
+        var doubled = new ArrayList<>(LINES);
+        doubled.addAll(LINES);
+        assertFalse(SourceInvoiceCheck.check(records, analysis(doubled)).isEmpty());
+    }
+
+    @Test void equalAmountWithWrongQuantityAndUnitPriceIsRejected() throws Exception {
+        var rows = new ArrayList<>(LINES);
+        rows.set(1, line("Dedicated IPv4 address", "2", "1", "2"));
+        assertFalse(SourceInvoiceCheck.check(realFixture(), analysis(rows)).isEmpty());
+    }
+
+    @Test void missingRowsAndChangedSourceCopyCannotPass() throws Exception {
+        var records = new ArrayList<>(realFixture());
+        assertFalse(SourceInvoiceCheck.check(records, analysis(LINES.subList(0, 4))).isEmpty());
+        for (int i = 0; i < records.size(); i++) {
+            var r = records.get(i);
+            if ("PDF".equals(r.sourceType())) {
+                records.set(i, new DocumentRecord(r.id(), r.sourceType(), r.sourceName(), r.title(),
+                        r.content().replace("Dedicated IPv4 address", "Different charge"), r.metadata()));
+                break;
+            }
+        }
+        assertFalse(SourceInvoiceCheck.check(records, analysis(LINES)).isEmpty());
+    }
+
+    @Test void recognizedIncompleteTableFailsClosed() {
+        var r = new DocumentRecord("test", "PDF", "input.pdf", "test",
+                "Description Qty x Unit price Amount\nService 1 mo x $2.00 $2.00\n", Map.of());
+        assertFalse(SourceInvoiceCheck.check(List.of(r), analysis(LINES)).isEmpty());
+    }
+}
