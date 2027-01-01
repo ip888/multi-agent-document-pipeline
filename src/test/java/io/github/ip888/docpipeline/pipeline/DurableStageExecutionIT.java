@@ -78,7 +78,12 @@ class DurableStageExecutionIT {
         assertEquals(Stage.COMPLETED, result.nextStage(), "Real inference must pass final review");
         assertEquals(0, new BigDecimal("15.50").compareTo(result.analysis().statedTotal()));
         assertEquals(0, new BigDecimal("15.50").compareTo(result.analysis().statedAmountDue()));
-        assertEquals(5, result.analysis().lineItems().size());
+        var tuples = result.analysis().lineItems().stream().map(i -> i.item().strip() + "|"
+                + i.quantity().stripTrailingZeros().toPlainString() + "|"
+                + i.unitPrice().stripTrailingZeros().toPlainString() + "|"
+                + i.amount().stripTrailingZeros().toPlainString()).sorted().toList();
+        assertEquals(java.util.List.of("Backup|2|1.75|3.5", "Compute|4|1.25|5",
+                "Network|3|0.8|2.4", "Storage|2|1.25|2.5", "Support|1|2.1|2.1"), tuples);
         assertTrue(result.reviews().getLast().approved());
         assertFalse(result.emailSent());
         assertFalse(result.draft().isBlank());
