@@ -29,6 +29,7 @@ public class DurableStageExecutor {
     private final IngestionService ingestion;
     private final PipelineOrchestrator orchestrator;
     private static final int VERSION = 1;
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DurableStageExecutor.class);
 
     public DurableStageExecutor(JdbcClient jdbc, JsonMapper json,
             IngestionService ingestion, PipelineOrchestrator orchestrator) {
@@ -98,6 +99,7 @@ public class DurableStageExecutor {
         }
         if (!renew(claim, 900)) return Outcome.LEASE_LOST;
         Stage executing = run.getStage();
+        log.info("Durable stage start job={} fence={} seq={} stage={}", claim.id(), claim.fence(), claim.sequence(), executing);
         try {
             run.setStage(orchestrator.executeDurableStage(run));
         } catch (IllegalStateException ex) {
@@ -119,6 +121,7 @@ public class DurableStageExecutor {
                 .param("id", claim.id()).param("fence", claim.fence()).param("seq", next)
                 .param("payload", payload).param("hash", hash(payload)).query(Boolean.class).single();
         if (!saved) return Outcome.LEASE_LOST;
+        log.info("Durable checkpoint job={} fence={} seq={} next={}", claim.id(), claim.fence(), next, cp.nextStage());
         // Return to caller at every stage boundary. Reclaim/refresh the sequence before
         // advancing. Terminal checkpoint is committed before a separate result commit.
         if (run.getStage().isTerminal()) return finish(advanced, cp, payload, run);
