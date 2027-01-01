@@ -93,6 +93,32 @@ class DurableStageExecutionIT {
                 .param("id", id).query(Long.class).single());
         assertTrue(worker.claim(config, 900).isEmpty());
         System.out.println("PASS real Java stage checkpoint, fenced relinquish/reclaim, resume and one dry-run terminal result; not process crash");
+
+        // Persist a validly hashed but incompatible schema through the real SQL API.
+        // The application must reject it, not silently restart or record success.
+        UUID badBatch = UUID.randomUUID(), badId = UUID.randomUUID();
+        assertEquals(badBatch, jdbc.sql("select pipeline_batch_create(:batch,1,:config,3)")
+                .param("batch", badBatch).param("config", config).query(UUID.class).single());
+        assertEquals(badId, jdbc.sql("select pipeline_batch_put(:batch,1,:id,:input,:hash)")
+                .param("batch", badBatch).param("id", badId).param("input", input)
+                .param("hash", DurableStageExecutor.hash(input)).query(UUID.class).single());
+        assertEquals(1, jdbc.sql("select pipeline_batch_seal(:batch)").param("batch", badBatch)
+                .query(Integer.class).single());
+        var bad = worker.claim(config, 900).orElseThrow();
+        assertEquals(badId, bad.id());
+        var incompatible = new DurableStageExecutor.Checkpoint(99, badId, bad.inputHash(),
+                config, 1, Stage.ANALYZE, "synthetic incompatible schema", null,
+                java.util.List.of(), null, false);
+        byte[] invalid = json.writeValueAsBytes(incompatible);
+        assertTrue(jdbc.sql("select pipeline_batch_save_checkpoint(:id,:fence,1,:payload,:hash)")
+                .param("id", badId).param("fence", bad.fence()).param("payload", invalid)
+                .param("hash", DurableStageExecutor.hash(invalid)).query(Boolean.class).single());
+        var badCursor = worker.refresh(bad).orElseThrow();
+        assertThrows(IllegalArgumentException.class, () -> worker.advance(badCursor));
+        assertEquals(1, worker.refresh(bad).orElseThrow().sequence());
+        assertEquals(0L, jdbc.sql("select count(*) from pipeline_job_result where job_id=:id")
+                .param("id", badId).query(Long.class).single());
+        System.out.println("PASS incompatible persisted checkpoint rejected without terminal result");
     }
 
     private DurableStageExecutor.Checkpoint checkpoint(UUID id) {
