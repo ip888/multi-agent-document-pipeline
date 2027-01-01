@@ -60,8 +60,21 @@ public class DurableStageExecutor {
                 .query(Boolean.class).single();
     }
 
+    /** Refresh the committed cursor without acquiring another attempt fence. */
+    public Optional<Claim> refresh(Claim claim) {
+        requireOutsideTransaction();
+        return jdbc.sql("""
+                select id,fence,checkpoint_seq,input_sha256,config_sha256
+                from pipeline_job where id=:id and fence=:fence and status='LEASED'
+                    and lease_until>clock_timestamp()
+                """).param("id", claim.id()).param("fence", claim.fence())
+                .query((rs, n) -> new Claim(rs.getObject(1, UUID.class), rs.getLong(2),
+                        rs.getInt(3), rs.getString(4), rs.getString(5))).optional();
+    }
+
     public Outcome advance(Claim claim) throws Exception {
         requireOutsideTransaction();
+        if (!refresh(claim).filter(claim::equals).isPresent()) return Outcome.LEASE_LOST;
         if (!renew(claim, 900)) return Outcome.LEASE_LOST;
         byte[] input = read("select pipeline_batch_read_input(:id,:fence)", claim);
         if (input == null) return Outcome.LEASE_LOST;
