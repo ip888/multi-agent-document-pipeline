@@ -139,7 +139,7 @@ public class PipelineOrchestrator {
             case REVIEW -> {
                 List<String> sourceIssues = SourceInvoiceCheck.check(run.getDocuments(), run.getAnalysis());
                 Review review = sourceIssues.isEmpty()
-                        ? editorAgent.review(run.getDocuments(), run.getAnalysis().toMarkdown())
+                        ? editorAgent.review(run.getDocuments(), run.getAnalysis().toReviewMarkdown())
                         : new Review("Deterministic source comparison rejected extraction", false, sourceIssues);
                 run.getReviews().add(review);
                 if (review.approved()) {
