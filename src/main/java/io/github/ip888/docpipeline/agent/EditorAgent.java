@@ -39,6 +39,17 @@ public class EditorAgent {
                 Do not report duplicate or overlapping anomalies, wording or style as issues.
                 Report only line items or anomalies that are invented or missing.
 
+                Compare numeric values, not their textual formatting: 0.8 and 0.80,
+                or 0 and 0.00, are equal. An equal zero tax is not an anomaly.
+                Do not invent a requirement for a separate tax line item when the
+                source only has a tax footer.
+                A real different quantity, unit price, amount, missing/extra item,
+                or unsupported anomaly remains a rejection even if totals match.
+                For every alleged discrepancy identify the field or line item,
+                quote the source value and the analysis value (or state which is
+                missing), and explain the difference. Do not approve unresolved
+                discrepancies; if verification is impossible, say why.
+
                 Keep "verification" short: at most 5 lines.
                 Put each concrete problem into "issues"; leave it empty if approved.
 
