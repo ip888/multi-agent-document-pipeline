@@ -187,4 +187,32 @@ class ResourceCoordinatorTest {
             assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
         }
     }
+
+    @Test void permitTelemetryIsBoundedAndDuplicateCloseDoesNotCountAgain() {
+        var resources = Map.of("disk", new Budget(1, 1000, 256, 1000, 0));
+        var step = new Step("doc.v1", "out.v1", Set.of(), Set.of(), Map.of("disk", 1), 1);
+        var config = new WorkflowConfig(1, "doc.v1", Backend.LOCAL, 1, 1,
+                resources, Map.of(), Map.of("parse", step));
+        var c = new ResourceCoordinator(config,
+                new DeploymentPolicy(Map.of(), resources, Set.of(Backend.LOCAL)));
+        for (int i = 0; i < 140; i++) {
+            try (var lease = c.tryAcquire("parse").lease()) {
+                assertNotNull(lease);
+                var request = lease.tryStartRequest("disk");
+                assertEquals(GRANTED, request.reason());
+                assertEquals(1, c.requestSnapshot().get("disk").active());
+                assertEquals(RESOURCE_LIMIT, lease.tryStartRequest("disk").reason());
+                request.permit().close();
+                request.permit().close();
+            }
+        }
+        var stats = c.requestSnapshot().get("disk");
+        assertEquals(0, stats.active());
+        assertEquals(1, stats.peakActive());
+        assertEquals(140L, stats.started());
+        assertEquals(140L, stats.closed());
+        assertEquals(128, stats.sampleCount());
+        assertTrue(stats.p95HoldNanos() >= stats.p50HoldNanos());
+        assertEquals(140L, c.snapshot().deferrals().get(RESOURCE_LIMIT).longValue());
+    }
 }
