@@ -116,6 +116,30 @@ class PdfChargeTableCheckTest {
         }
     }
 
+    @Test void paidReceiptAloneCannotInventAnAmountDue() throws Exception {
+        var receipt = realFixture().stream().filter(r -> "PDF".equals(r.sourceType())
+                && r.content().contains("Receipt #4100-2291")).findFirst().orElseThrow();
+        assertTrue(SourceInvoiceCheck.check(List.of(receipt),
+                new Analysis(LINES, d("23.42"), null, List.of())).isEmpty());
+        assertFalse(SourceInvoiceCheck.check(List.of(receipt), analysis(LINES)).isEmpty());
+        assertFalse(SourceInvoiceCheck.check(List.of(receipt),
+                new Analysis(LINES, d("23.42"), d("0"), List.of())).isEmpty());
+    }
+
+    @Test void invoiceAndReceiptCannotSubstitutePaymentForAmountDue() throws Exception {
+        for (var role : List.of("Invoice CC8F3K2Q-0008", "Receipt #4100-2291")) {
+            var record = realFixture().stream().filter(r -> "PDF".equals(r.sourceType())
+                    && r.content().contains(role)).findFirst().orElseThrow();
+            var changed = record.content().replace(
+                    role.startsWith("Invoice") ? "Amount due:" : "Amount paid:",
+                    role.startsWith("Invoice") ? "Amount paid:" : "Amount due:");
+            assertNotEquals(record.content(), changed);
+            var altered = new DocumentRecord(record.id(), record.sourceType(), record.sourceName(),
+                    record.title(), changed, record.metadata());
+            assertFalse(SourceInvoiceCheck.check(List.of(altered), analysis(LINES)).isEmpty());
+        }
+    }
+
     @Test void recognizedIncompleteTableFailsClosed() {
         var r = new DocumentRecord("test", "PDF", "input.pdf", "test",
                 "Description Qty x Unit price Amount\nService 1 mo x $2.00 $2.00\n", Map.of());

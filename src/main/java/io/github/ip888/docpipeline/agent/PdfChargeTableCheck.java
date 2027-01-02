@@ -75,8 +75,9 @@ final class PdfChargeTableCheck {
             }
             if (!expected.rows().equals(actual) || analysis.statedTotal() == null
                     || expected.total().compareTo(analysis.statedTotal()) != 0
-                    || (due != null && (analysis.statedAmountDue() == null
-                            || due.compareTo(analysis.statedAmountDue()) != 0))) {
+                    || (due == null ? analysis.statedAmountDue() != null
+                            : analysis.statedAmountDue() == null
+                                    || due.compareTo(analysis.statedAmountDue()) != 0)) {
                 return List.of("Extracted PDF charge names, quantities, prices, amounts or total differ from the original table; count matching copies only once");
             }
             return List.of();
@@ -148,7 +149,8 @@ final class PdfChargeTableCheck {
         BigDecimal total = footer.get("Total");
         BigDecimal due = footer.get("Amount due");
         BigDecimal paid = footer.get("Amount paid");
-        if (total == null || count == 0 || (due == null && paid == null)
+        if (total == null || count == 0
+                || (receiptId == null ? due == null || paid != null : paid == null || due != null)
                 || sum.compareTo(total) != 0
                 || (footer.containsKey("Tax") && footer.get("Tax").signum() != 0)
                 || (footer.containsKey("Subtotal") && sum.compareTo(footer.get("Subtotal")) != 0)
