@@ -15,6 +15,10 @@ public final class ResourceCoordinator {
     public record RequestAdmission(RequestPermit permit, Reason reason) {}
     public record Snapshot(int window, int activeStages, Map<String, Integer> stageActive,
                            Map<String, Integer> reserved, Map<Reason, Long> deferrals) {}
+    /** Local permit observations, not provider execution or token telemetry.
+     * Percentiles cover at most the last 128 closed permits per resource. */
+    public record RequestStats(int active, int peakActive, long started, long closed,
+                               int sampleCount, long p50HoldNanos, long p95HoldNanos) {}
 
     private final WorkflowConfig config;
     private final int maxWindow;
@@ -23,6 +27,7 @@ public final class ResourceCoordinator {
     private final Map<String, Integer> stageActive = new HashMap<>();
     private final Map<String, Integer> reserved = new HashMap<>();
     private final Map<String, Bucket> buckets = new HashMap<>();
+    private final Map<String, PermitMetrics> metrics = new HashMap<>();
     private final EnumMap<Reason, Long> deferrals = new EnumMap<>(Reason.class);
 
     public ResourceCoordinator(WorkflowConfig config, WorkflowConfig.DeploymentPolicy policy) {
@@ -34,6 +39,7 @@ public final class ResourceCoordinator {
         config.resources().forEach((r, budget) -> {
             reserved.put(r, 0);
             buckets.put(r, new Bucket(budget));
+            metrics.put(r, new PermitMetrics());
         });
     }
 
@@ -73,6 +79,12 @@ public final class ResourceCoordinator {
     public synchronized Snapshot snapshot() {
         return new Snapshot(window, active, Map.copyOf(stageActive),
                             Map.copyOf(reserved), Map.copyOf(deferrals));
+    }
+
+    public synchronized Map<String, RequestStats> requestSnapshot() {
+        Map<String, RequestStats> result = new HashMap<>();
+        metrics.forEach((resource, metric) -> result.put(resource, metric.snapshot()));
+        return Map.copyOf(result);
     }
 
     /**
@@ -122,6 +134,7 @@ public final class ResourceCoordinator {
                 }
                 requests.merge(resource, 1, Integer::sum);
                 inFlight++;
+                metrics.get(resource).started();
                 return new RequestAdmission(new RequestPermit(this, resource), Reason.GRANTED);
             }
         }
@@ -145,6 +158,7 @@ public final class ResourceCoordinator {
     public final class RequestPermit implements AutoCloseable {
         private final Lease lease;
         private final String resource;
+        private final long startedAt = System.nanoTime();
         private boolean closed;
 
         private RequestPermit(Lease lease, String resource) {
@@ -158,8 +172,42 @@ public final class ResourceCoordinator {
                 closed = true;
                 lease.requests.merge(resource, -1, Integer::sum);
                 lease.inFlight--;
+                metrics.get(resource).closed(Math.max(0L, System.nanoTime() - startedAt));
                 lease.releaseIfDrained();
             }
+        }
+    }
+
+    /** All access is under the coordinator monitor. No unbounded request history. */
+    private static final class PermitMetrics {
+        private final long[] recent = new long[128];
+        private int next, size, active, peak;
+        private long started, closed;
+
+        void started() {
+            active++;
+            peak = Math.max(peak, active);
+            if (started != Long.MAX_VALUE) started++;
+        }
+
+        void closed(long nanos) {
+            active--;
+            if (closed != Long.MAX_VALUE) closed++;
+            recent[next] = nanos;
+            next = (next + 1) % recent.length;
+            size = Math.min(size + 1, recent.length);
+        }
+
+        RequestStats snapshot() {
+            long[] sorted = Arrays.copyOf(recent, size);
+            Arrays.sort(sorted);
+            return new RequestStats(active, peak, started, closed, size,
+                    percentile(sorted, 50), percentile(sorted, 95));
+        }
+
+        private static long percentile(long[] values, int percentile) {
+            if (values.length == 0) return 0L;
+            return values[(values.length * percentile + 99) / 100 - 1];
         }
     }
 
