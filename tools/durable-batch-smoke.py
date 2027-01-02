@@ -89,6 +89,56 @@ def main():
     assert create(4, 5000) == uid(4)
     assert sql("select count(*) from pipeline_batch;") == "4"
     assert sql("select count(*) from pipeline_job;") == "6003"
+    # Release only unsealed reservations, including the unsealable collision.
+    def abort(batch, idle="NULL"):
+        return f"select pipeline_batch_abort('{uid(batch)}',{idle});"
+    assert sql(abort(4)) == "f"
+    assert sql(abort(2, "60")) == "f"
+    before_bytes = int(sql("select used_bytes from pipeline_batch_budget;"))
+    assert sql(abort(2)) == "t"
+    assert sql(abort(2)) == "t"
+    assert sql("select used_documents from pipeline_batch_budget;") == "6002"
+    assert int(sql("select used_bytes from pipeline_batch_budget;")) == before_bytes - len("synthetic input")
+    assert sql("select count(*) from pipeline_job;") == "6003"
+    sql(seal(2), "reservation aborted")
+    sql(put(2, 1, 201), "reservation aborted")
+    sql(f"select pipeline_batch_create('{uid(2)}',1,'{HASH}',3);", "reservation aborted")
+    assert create(5, 1) == uid(5)  # quota actually reusable
+    sql(f"update pipeline_batch set last_upload_at=clock_timestamp()-interval '2 minutes' where id='{uid(5)}';")
+    assert sql(abort(5, "60")) == "t"
+    assert sql("select used_documents from pipeline_batch_budget;") == "6002"
+
+    # Competing put/abort and seal/abort use independent real connections.
+    # Either serial order is valid; no admitted jobs may disappear.
+    def outcome(statement):
+        r = subprocess.run(CMD, input=statement + "\\n", text=True,
+                           capture_output=True, timeout=60)
+        return r.returncode, r.stdout.strip(), r.stderr
+    assert create(6, 1) == uid(6)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        uploaded, aborted = list(executor.map(outcome, [put(6, 1, 60001), abort(6)]))
+    assert aborted[:2] == (0, "t")
+    assert uploaded[:2] == (0, uid(60001)) or (uploaded[0] != 0 and "reservation aborted" in uploaded[2])
+    assert sql(f"select count(*) from pipeline_batch_item where batch_id='{uid(6)}';") == "0"
+    assert create(7, 1) == uid(7)
+    assert sql(put(7, 1, 70001)) == uid(70001)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        sealed, aborted = list(executor.map(outcome, [seal(7), abort(7)]))
+    if sealed[0] == 0:
+        assert sealed[1] == "1" and aborted[:2] == (0, "f")
+        assert sql(f"select count(*) from pipeline_job where id='{uid(70001)}';") == "1"
+    else:
+        assert "reservation aborted" in sealed[2] and aborted[:2] == (0, "t")
+        assert sql(f"select count(*) from pipeline_job where id='{uid(70001)}';") == "0"
+    assert sql("""select used_batches=(select count(*) from pipeline_batch where status<>'ABORTED')
+        and used_documents=(select sum(expected_documents) from pipeline_batch where status<>'ABORTED')
+        and used_bytes=(select sum(octet_length(payload)) from pipeline_batch_item)
+        and used_manifest_records=(select count(*) from pipeline_batch)
+        from pipeline_batch_budget;""") == "t"
+    # Isolate the tombstone cap from the document quota in either race outcome.
+    sql("update pipeline_batch_budget set max_documents=20000, max_manifest_records=used_manifest_records where singleton;")
+    sql(f"select pipeline_batch_create('{uid(8)}',1,'{HASH}',3);", "storage quota exhausted")
+    print("PASS: unsealed reservation release, expiry, tombstone, quota reuse and concurrent seal/put/abort (real PostgreSQL)")
     print("PASS: real PostgreSQL replay, digest, fencing, quota and atomic seal contract; no LLM test claimed")
 
 if __name__ == "__main__":

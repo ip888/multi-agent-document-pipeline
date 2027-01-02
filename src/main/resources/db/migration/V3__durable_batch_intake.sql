@@ -1,12 +1,16 @@
 -- Internal, local-only durable batch intake. Not wired to HTTP or dispatcher.
 -- Quotas are explicit operator-controlled storage budgets, not worker capacity.
--- Retention/purge is deliberately absent until an authorized lifecycle is defined.
+-- Only unsealed reservations may be released by trusted local operators.
+-- Aborted manifest tombstones are retained, bounded separately from live quota.
+-- Sealed retention/purge and authenticated API ownership remain separate gates.
 create table pipeline_batch_budget (
     singleton boolean primary key default true check (singleton),
     max_batches integer not null check (max_batches between 1 and 10000),
     max_documents integer not null check (max_documents between 1 and 1000000),
     max_bytes bigint not null check (max_bytes between 1 and 1099511627776),
     max_document_bytes integer not null check (max_document_bytes between 1 and 16777216),
+    max_manifest_records integer not null default 100000 check (max_manifest_records between 1 and 1000000),
+    used_manifest_records integer not null default 0 check (used_manifest_records >= 0),
     used_batches integer not null default 0 check (used_batches >= 0),
     used_documents integer not null default 0 check (used_documents >= 0),
     used_bytes bigint not null default 0 check (used_bytes >= 0)
@@ -19,11 +23,15 @@ create table pipeline_batch (
     expected_documents integer not null check (expected_documents between 1 and 10000),
     config_sha256 text not null check (config_sha256 ~ '^[0-9a-f]{64}$'),
     max_attempts integer not null check (max_attempts between 1 and 5),
-    status text not null default 'OPEN' check (status in ('OPEN','SEALED')),
+    status text not null default 'OPEN' check (status in ('OPEN','SEALED','ABORTED')),
     received_documents integer not null default 0 check (received_documents between 0 and expected_documents),
     received_bytes bigint not null default 0 check (received_bytes >= 0),
     created_at timestamptz not null default clock_timestamp(),
     sealed_at timestamptz,
+    last_upload_at timestamptz not null default clock_timestamp(),
+    aborted_at timestamptz,
+    check ((status = 'ABORTED') = (aborted_at is not null)),
+    check (status <> 'ABORTED' or (received_documents = 0 and received_bytes = 0)),
     check ((status = 'SEALED') = (sealed_at is not null)),
     check (status <> 'SEALED' or received_documents = expected_documents)
 );
@@ -55,16 +63,21 @@ begin
         if b.expected_documents <> p_count or b.config_sha256 <> p_config or b.max_attempts <> p_attempts then
             raise exception 'batch manifest conflict' using errcode='22023';
         end if;
+        if b.status = 'ABORTED' then
+            raise exception 'batch reservation aborted; use a new batch ID' using errcode='22023';
+        end if;
         return p_id;
     end if;
     -- Reserve document slots at manifest creation; bytes at actual upload.
-    if budget.used_batches >= budget.max_batches
+    if budget.used_manifest_records >= budget.max_manifest_records
+       or budget.used_batches >= budget.max_batches
        or budget.used_documents + p_count > budget.max_documents then
         raise exception 'batch storage quota exhausted' using errcode='54000';
     end if;
     insert into pipeline_batch(id,expected_documents,config_sha256,max_attempts)
     values(p_id,p_count,p_config,p_attempts);
     update pipeline_batch_budget set used_batches=used_batches+1,
+        used_manifest_records=used_manifest_records+1,
         used_documents=used_documents+p_count where singleton;
     return p_id;
 end;
@@ -93,6 +106,9 @@ begin
     if not found or p_ordinal not between 1 and b.expected_documents then
         raise exception 'unknown batch or ordinal' using errcode='22023';
     end if;
+    if b.status = 'ABORTED' then
+        raise exception 'batch reservation aborted' using errcode='22023';
+    end if;
     select * into item from pipeline_batch_item where batch_id=p_batch and ordinal=p_ordinal;
     if found then
         if item.job_id <> p_job or item.input_sha256 <> p_hash or item.payload <> p_payload then
@@ -109,7 +125,7 @@ begin
     insert into pipeline_batch_item(job_id,batch_id,ordinal,payload,input_sha256)
         values(p_job,p_batch,p_ordinal,p_payload,p_hash);
     update pipeline_batch set received_documents=received_documents+1,
-        received_bytes=received_bytes+n where id=p_batch;
+        received_bytes=received_bytes+n,last_upload_at=clock_timestamp() where id=p_batch;
     update pipeline_batch_budget set used_bytes=used_bytes+n where singleton;
     return p_job;
 end;
@@ -128,6 +144,7 @@ begin
     select * into b from pipeline_batch where id=p_batch for update;
     if not found then raise exception 'unknown batch' using errcode='22023'; end if;
     if b.status='SEALED' then return b.expected_documents; end if;
+    if b.status='ABORTED' then raise exception 'batch reservation aborted' using errcode='22023'; end if;
     if b.received_documents <> b.expected_documents then
         raise exception 'batch upload incomplete' using errcode='22023';
     end if;
@@ -158,5 +175,39 @@ begin
           and b.status='SEALED' and b.config_sha256=j.config_sha256
           and encode(sha256(i.payload),'hex')=j.input_sha256;
     return result;
+end;
+$$;
+
+-- Trusted internal operator only. p_idle_seconds NULL = explicit cancellation;
+-- otherwise require inactivity at lock acquisition (not stale sweep evidence).
+-- The caller must authenticate/authorize before exposing this operation.
+-- Never release a sealed batch. A tombstone prevents late upload/seal/replay
+-- from resurrecting the same manifest ID; metadata has its own hard cap.
+create function pipeline_batch_abort(p_batch uuid, p_idle_seconds integer default null)
+returns boolean language plpgsql as $$
+declare b pipeline_batch%rowtype;
+        removed integer;
+begin
+    if p_batch is null or (p_idle_seconds is not null and p_idle_seconds not between 60 and 2592000) then
+        raise exception 'invalid batch cancellation policy' using errcode='22023';
+    end if;
+    perform 1 from pipeline_batch_budget where singleton for update;
+    if not found then raise exception 'batch budget missing'; end if;
+    select * into b from pipeline_batch where id=p_batch for update;
+    if not found then raise exception 'unknown batch' using errcode='22023'; end if;
+    if b.status='ABORTED' then return true; end if;
+    if b.status='SEALED' then return false; end if;
+    if p_idle_seconds is not null and b.last_upload_at > clock_timestamp() - make_interval(secs => p_idle_seconds) then
+        return false;
+    end if;
+    delete from pipeline_batch_item where batch_id=p_batch;
+    get diagnostics removed = row_count;
+    if removed <> b.received_documents then raise exception 'batch reservation inconsistent'; end if;
+    update pipeline_batch_budget set used_batches=used_batches-1,
+        used_documents=used_documents-b.expected_documents,
+        used_bytes=used_bytes-b.received_bytes where singleton;
+    update pipeline_batch set status='ABORTED',aborted_at=clock_timestamp(),
+        received_documents=0,received_bytes=0 where id=p_batch;
+    return true;
 end;
 $$;
