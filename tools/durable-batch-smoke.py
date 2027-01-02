@@ -111,24 +111,24 @@ def main():
     # Competing put/abort and seal/abort use independent real connections.
     # Either serial order is valid; no admitted jobs may disappear.
     def outcome(statement):
-        r = subprocess.run(CMD, input=statement + "\\n", text=True,
+        r = subprocess.run(CMD, input=statement + "\n", text=True,
                            capture_output=True, timeout=60)
         return r.returncode, r.stdout.strip(), r.stderr
     assert create(6, 1) == uid(6)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
         uploaded, aborted = list(executor.map(outcome, [put(6, 1, 60001), abort(6)]))
-    assert aborted[:2] == (0, "t")
-    assert uploaded[:2] == (0, uid(60001)) or (uploaded[0] != 0 and "reservation aborted" in uploaded[2])
+    assert aborted[:2] == (0, "t"), aborted
+    assert uploaded[:2] == (0, uid(60001)) or (uploaded[0] != 0 and "reservation aborted" in uploaded[2]), uploaded
     assert sql(f"select count(*) from pipeline_batch_item where batch_id='{uid(6)}';") == "0"
     assert create(7, 1) == uid(7)
     assert sql(put(7, 1, 70001)) == uid(70001)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
         sealed, aborted = list(executor.map(outcome, [seal(7), abort(7)]))
     if sealed[0] == 0:
-        assert sealed[1] == "1" and aborted[:2] == (0, "f")
+        assert sealed[1] == "1" and aborted[:2] == (0, "f"), (sealed, aborted)
         assert sql(f"select count(*) from pipeline_job where id='{uid(70001)}';") == "1"
     else:
-        assert "reservation aborted" in sealed[2] and aborted[:2] == (0, "t")
+        assert "reservation aborted" in sealed[2] and aborted[:2] == (0, "t"), (sealed, aborted)
         assert sql(f"select count(*) from pipeline_job where id='{uid(70001)}';") == "0"
     assert sql("""select used_batches=(select count(*) from pipeline_batch where status<>'ABORTED')
         and used_documents=(select sum(expected_documents) from pipeline_batch where status<>'ABORTED')
