@@ -24,7 +24,12 @@ final class PdfChargeTableCheck {
     private PdfChargeTableCheck() {}
 
     private record Charge(String item, BigDecimal quantity, BigDecimal price, BigDecimal amount) {}
-    private record Table(Map<Charge, Integer> rows, BigDecimal total, BigDecimal due) {}
+    private record SourceCharge(Charge charge, String unit) {}
+    private record Table(Map<Charge, Integer> rows, Map<SourceCharge, Integer> sourceRows,
+            BigDecimal total, BigDecimal due, String invoiceId, String receiptId) {}
+    private static final Pattern INVOICE = Pattern.compile("Invoice ([A-Za-z0-9-]{1,80})");
+    private static final Pattern RECEIPT = Pattern.compile("Receipt #([A-Za-z0-9-]{1,80})");
+    private static final Pattern INVOICE_REFERENCE = Pattern.compile("Invoice number: ([A-Za-z0-9-]{1,80})");
 
     static List<String> check(List<DocumentRecord> documents, Analysis analysis) {
         var recognized = documents.stream().filter(d -> "PDF".equals(d.sourceType())
@@ -33,11 +38,19 @@ final class PdfChargeTableCheck {
         if (recognized.isEmpty()) return List.of();
         try {
             if (recognized.size() > 10) throw new IllegalArgumentException();
+            if (documents.stream().anyMatch(d -> "PDF".equals(d.sourceType()) && !recognized.contains(d)))
+                return List.of("Additional PDF has unsupported source layout; reconcile all documents before approval");
             Table expected = null;
             BigDecimal due = null;
+            boolean invoiceSeen = false, receiptSeen = false;
             for (var document : recognized) {
                 Table next = read(document.content());
-                if (expected != null && (!expected.rows().equals(next.rows())
+                // Equal amounts alone do not establish that two documents are copies.
+                if ((next.receiptId() == null && invoiceSeen) || (next.receiptId() != null && receiptSeen))
+                    return List.of("Multiple invoice or receipt records require explicit transaction reconciliation");
+                if (next.receiptId() == null) invoiceSeen = true; else receiptSeen = true;
+                if (expected != null && (!expected.invoiceId().equals(next.invoiceId())
+                        || !expected.sourceRows().equals(next.sourceRows())
                         || expected.total().compareTo(next.total()) != 0))
                     return List.of("Recognized PDF charge tables disagree; source requires reconciliation");
                 expected = next;
@@ -75,7 +88,27 @@ final class PdfChargeTableCheck {
                 start = i;
             }
         }
+        if (start < 0) throw new IllegalArgumentException();
+        String invoiceId = null, receiptId = null;
+        boolean invoiceTitle = false, invoiceReference = false;
+        for (String line : lines.subList(0, start)) {
+            var invoice = INVOICE.matcher(line);
+            var receipt = RECEIPT.matcher(line);
+            var reference = INVOICE_REFERENCE.matcher(line);
+            if (invoice.matches() || reference.matches()) {
+                if (invoiceId != null) throw new IllegalArgumentException();
+                invoiceTitle = invoice.matches();
+                invoiceReference = !invoiceTitle;
+                invoiceId = (invoiceTitle ? invoice : reference).group(1);
+            } else if (receipt.matches()) {
+                if (receiptId != null) throw new IllegalArgumentException();
+                receiptId = receipt.group(1);
+            }
+        }
+        if (invoiceId == null || (receiptId == null ? !invoiceTitle : !invoiceReference))
+            throw new IllegalArgumentException();
         Map<Charge, Integer> rows = new HashMap<>();
+        Map<SourceCharge, Integer> sourceRows = new HashMap<>();
         Map<String, BigDecimal> footer = new HashMap<>();
         BigDecimal sum = BigDecimal.ZERO;
         int count = 0;
@@ -90,7 +123,9 @@ final class PdfChargeTableCheck {
                 var amount = new BigDecimal(row.group(5));
                 if (qty.signum() <= 0 || qty.multiply(price).setScale(2, RoundingMode.HALF_UP)
                         .compareTo(amount) != 0) throw new IllegalArgumentException();
-                rows.merge(charge(row.group(1), qty, price, amount), 1, Integer::sum);
+                var charge = charge(row.group(1), qty, price, amount);
+                rows.merge(charge, 1, Integer::sum);
+                sourceRows.merge(new SourceCharge(charge, row.group(3)), 1, Integer::sum);
                 sum = sum.add(amount);
             } else if (field.matches()) {
                 if (count == 0 || footer.putIfAbsent(field.group(1), new BigDecimal(field.group(2))) != null)
@@ -113,7 +148,7 @@ final class PdfChargeTableCheck {
                 || (due != null && total.compareTo(due) != 0)
                 || (paid != null && total.compareTo(paid) != 0))
             throw new IllegalArgumentException();
-        return new Table(rows, total, due);
+        return new Table(rows, sourceRows, total, due, invoiceId, receiptId);
     }
 
     private static Charge charge(String name, BigDecimal qty, BigDecimal price, BigDecimal amount) {

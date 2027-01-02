@@ -70,6 +70,41 @@ class PdfChargeTableCheckTest {
         assertFalse(SourceInvoiceCheck.check(records, analysis(LINES)).isEmpty());
     }
 
+    @Test void equalChargesWithDifferentInvoiceIdentityOrUnitDoNotEstablishCopies() throws Exception {
+        for (var replacement : List.of(
+                Map.entry("Invoice number: CC8F3K2Q-0008", "Invoice number: DIFFERENT-0009"),
+                Map.entry("720 hrs x", "720 days x"))) {
+            var records = new ArrayList<>(realFixture());
+            for (int i = 0; i < records.size(); i++) {
+                var record = records.get(i);
+                if ("PDF".equals(record.sourceType()) && record.content().contains("Receipt #4100-2291")) {
+                    String changed = record.content().replace(replacement.getKey(), replacement.getValue());
+                    assertNotEquals(record.content(), changed);
+                    records.set(i, new DocumentRecord(record.id(), record.sourceType(), record.sourceName(),
+                            record.title(), changed, record.metadata()));
+                    break;
+                }
+            }
+            assertFalse(SourceInvoiceCheck.check(records, analysis(LINES)).isEmpty());
+        }
+    }
+
+    @Test void anotherUnrecognizedPdfCannotBeSilentlyDropped() throws Exception {
+        var records = new ArrayList<>(realFixture());
+        records.add(new DocumentRecord("another", "PDF", "another.pdf", "another",
+                "Invoice OTHER-0001\nAdditional charges\nTotal: $23.42", Map.of()));
+        assertFalse(SourceInvoiceCheck.check(records, analysis(LINES)).isEmpty());
+    }
+
+    @Test void anotherInvoiceWithIdenticalChargesCannotBeDeduplicated() throws Exception {
+        var records = new ArrayList<>(realFixture());
+        var invoice = records.stream().filter(r -> "PDF".equals(r.sourceType())
+                && r.content().contains("Invoice CC8F3K2Q-0008")).findFirst().orElseThrow();
+        records.add(new DocumentRecord("another", "PDF", "other.pdf", "other",
+                invoice.content().replace("CC8F3K2Q-0008", "OTHER-0001"), Map.of()));
+        assertFalse(SourceInvoiceCheck.check(records, analysis(LINES)).isEmpty());
+    }
+
     @Test void recognizedIncompleteTableFailsClosed() {
         var r = new DocumentRecord("test", "PDF", "input.pdf", "test",
                 "Description Qty x Unit price Amount\nService 1 mo x $2.00 $2.00\n", Map.of());
