@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 /**
  * Narrow source gate for USD PDF tables with Description / Qty x Unit price / Amount.
  * Matching copies must reconcile; copies are not additional charges. Other formats
- * are not claimed as source-verified. Does not approve the model's semantic review.
+ * are held for verification when a PDF is present. Does not approve the model's semantic review.
  */
 final class PdfChargeTableCheck {
     private static final Pattern HEADER = Pattern.compile("Description\\s+Qty\\s+x\\s+Unit price\\s+Amount");
@@ -35,7 +35,14 @@ final class PdfChargeTableCheck {
         var recognized = documents.stream().filter(d -> "PDF".equals(d.sourceType())
                 && d.content() != null && d.content().lines()
                 .anyMatch(l -> HEADER.matcher(l.strip()).matches())).toList();
-        if (recognized.isEmpty()) return List.of();
+        if (recognized.isEmpty()) {
+            // A PDF with an unknown layout (including empty extraction) has no
+            // deterministic financial evidence. Hold for verification rather than
+            // allowing a model-only approval. Non-PDF legacy formats are unchanged.
+            if (documents.stream().anyMatch(d -> "PDF".equals(d.sourceType())))
+                return List.of("PDF source layout is unsupported; human verification required before approval");
+            return List.of();
+        }
         try {
             if (recognized.size() > 10) throw new IllegalArgumentException();
             if (documents.stream().anyMatch(d -> "PDF".equals(d.sourceType()) && !recognized.contains(d)))

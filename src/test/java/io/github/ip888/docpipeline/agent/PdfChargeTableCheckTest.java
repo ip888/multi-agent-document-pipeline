@@ -105,6 +105,17 @@ class PdfChargeTableCheckTest {
         assertFalse(SourceInvoiceCheck.check(records, analysis(LINES)).isEmpty());
     }
 
+    @Test void unrecognizedOrEmptyPdfRequiresVerificationEvenWhenModelTotalsMatch() {
+        for (String source : List.of("", "Invoice OTHER-0001\nTotal: $23.42",
+                "Description Qty Unit Price Amount\nService 1 mo $23.42")) {
+            var pdf = new DocumentRecord("unknown", "PDF", "unknown.pdf", "Unknown",
+                    source, Map.of());
+            var issues = SourceInvoiceCheck.check(List.of(pdf), analysis(LINES));
+            assertFalse(issues.isEmpty());
+            assertTrue(issues.getFirst().contains("unsupported"));
+        }
+    }
+
     @Test void recognizedIncompleteTableFailsClosed() {
         var r = new DocumentRecord("test", "PDF", "input.pdf", "test",
                 "Description Qty x Unit price Amount\nService 1 mo x $2.00 $2.00\n", Map.of());
