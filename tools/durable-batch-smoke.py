@@ -135,9 +135,39 @@ def main():
         and used_bytes=(select sum(octet_length(payload)) from pipeline_batch_item)
         and used_manifest_records=(select count(*) from pipeline_batch)
         from pipeline_batch_budget;""") == "t"
+    # Real bounded maintenance primitive: oldest first, at most one reservation
+    # per transaction, no fresh/sealed loss, concurrent sweepers cannot double-release.
+    sql("update pipeline_batch_budget set max_documents=20000 where singleton;")
+    for batch in (8, 9, 10):
+        assert create(batch, 1) == uid(batch)
+        assert sql(put(batch, 1, 80000+batch)) == uid(80000+batch)
+    sql(f"update pipeline_batch set last_upload_at=clock_timestamp()-interval '4 minutes' where id='{uid(8)}';")
+    sql(f"update pipeline_batch set last_upload_at=clock_timestamp()-interval '3 minutes' where id='{uid(9)}';")
+    sql(f"update pipeline_batch set last_upload_at=clock_timestamp()-interval '5 minutes' where id='{uid(4)}';")
+    sql("select pipeline_batch_expire_next(NULL);", "invalid batch expiry policy")
+    sql("select pipeline_batch_expire_next(59);", "invalid batch expiry policy")
+    before = int(sql("select used_documents from pipeline_batch_budget;"))
+    sweep = "select coalesce(pipeline_batch_expire_next(60)::text,'none');"
+    assert sql(sweep) == uid(8)
+    assert int(sql("select used_documents from pipeline_batch_budget;")) == before-1
+    assert sql(f"select status from pipeline_batch where id='{uid(9)}';") == "OPEN"
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        expired = list(executor.map(sql, [sweep, sweep]))
+    assert sorted(expired) == sorted([uid(9), "none"]), expired
+    assert sql(sweep) == "none"
+    assert sql(f"select status from pipeline_batch where id='{uid(10)}';") == "OPEN"
+    assert sql(f"select status from pipeline_batch where id='{uid(4)}';") == "SEALED"
+    assert sql(f"select count(*) from pipeline_job j join pipeline_batch_item i on j.id=i.job_id where i.batch_id='{uid(4)}';") == "5000"
+    assert int(sql("select used_documents from pipeline_batch_budget;")) == before-2
+    assert sql("""select used_batches=(select count(*) from pipeline_batch where status<>'ABORTED')
+        and used_documents=(select sum(expected_documents) from pipeline_batch where status<>'ABORTED')
+        and used_bytes=(select sum(octet_length(payload)) from pipeline_batch_item)
+        and used_manifest_records=(select count(*) from pipeline_batch)
+        from pipeline_batch_budget;""") == "t"
+    print("PASS: bounded oldest-first expiry, concurrent sweeps, fresh and sealed preservation (real PostgreSQL)")
     # Isolate the tombstone cap from the document quota in either race outcome.
     sql("update pipeline_batch_budget set max_documents=20000, max_manifest_records=used_manifest_records where singleton;")
-    sql(f"select pipeline_batch_create('{uid(8)}',1,'{HASH}',3);", "storage quota exhausted")
+    sql(f"select pipeline_batch_create('{uid(11)}',1,'{HASH}',3);", "storage quota exhausted")
     print("PASS: unsealed reservation release, expiry, tombstone, quota reuse and concurrent seal/put/abort (real PostgreSQL)")
     print("PASS: real PostgreSQL replay, digest, fencing, quota and atomic seal contract; no LLM test claimed")
 

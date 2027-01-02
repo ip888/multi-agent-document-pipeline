@@ -211,3 +211,30 @@ begin
     return true;
 end;
 $$;
+
+-- Maintenance primitive: expire at most one OPEN reservation per transaction.
+-- A caller can run a bounded number of short transactions per maintenance tick.
+-- Use the same lock order as admission and recheck idle status in abort().
+-- No scheduler or authorization is implied by this internal function.
+create index pipeline_batch_open_idle_idx on pipeline_batch(last_upload_at,id)
+    where status='OPEN';
+
+create function pipeline_batch_expire_next(p_idle_seconds integer)
+returns uuid language plpgsql as $$
+declare candidate uuid;
+        cutoff timestamptz;
+begin
+    if p_idle_seconds is null or p_idle_seconds not between 60 and 2592000 then
+        raise exception 'invalid batch expiry policy' using errcode='22023';
+    end if;
+    perform 1 from pipeline_batch_budget where singleton for update;
+    if not found then raise exception 'batch budget missing'; end if;
+    cutoff := clock_timestamp() - make_interval(secs => p_idle_seconds);
+    select id into candidate from pipeline_batch
+        where status='OPEN' and last_upload_at <= cutoff
+        order by last_upload_at,id limit 1;
+    if candidate is null then return null; end if;
+    if pipeline_batch_abort(candidate,p_idle_seconds) then return candidate; end if;
+    return null;
+end;
+$$;
