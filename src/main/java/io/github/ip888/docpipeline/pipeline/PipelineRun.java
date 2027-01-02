@@ -2,6 +2,7 @@ package io.github.ip888.docpipeline.pipeline;
 
 import io.github.ip888.docpipeline.agent.Analysis;
 import io.github.ip888.docpipeline.agent.Review;
+import io.github.ip888.docpipeline.agent.SourceInvoiceCheck.PaidReceiptEvidence;
 import io.github.ip888.docpipeline.document.DocumentRecord;
 
 import java.util.ArrayList;
@@ -19,6 +20,7 @@ public class PipelineRun {
     private Analysis analysis;
     private final List<Review> reviews = new ArrayList<>();
     private String emailDraft;
+    private PaidReceiptEvidence paidReceiptEvidence;
     private boolean emailSent;
     private Stage failedStage;
     private String error;
@@ -76,6 +78,14 @@ public class PipelineRun {
 
     public List<Review> getReviews() {
         return reviews;
+    }
+
+    public PaidReceiptEvidence getPaidReceiptEvidence() {
+        return paidReceiptEvidence;
+    }
+
+    public void setPaidReceiptEvidence(PaidReceiptEvidence evidence) {
+        this.paidReceiptEvidence = evidence;
     }
 
     public String getEmailDraft() {

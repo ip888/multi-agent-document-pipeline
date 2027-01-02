@@ -34,6 +34,9 @@ public class AnalystAgent {
 
                                 Do not add up line items or compare totals with them; code does that.
                                 Do not invent line items or anomalies that are not supported by the text.
+                                When an email, invoice and receipt show identical charges for one transaction, count them once, not once per copy.
+                                Preserve distinct actual repeated rows in a single table and preserve all decimal digits in unit prices.
+                                A zero tax is not itself an anomaly; do not invent missing tax.
                                 """)
                 .build();
     }
