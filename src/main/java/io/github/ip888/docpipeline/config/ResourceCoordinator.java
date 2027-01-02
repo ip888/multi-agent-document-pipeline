@@ -1,6 +1,5 @@
 package io.github.ip888.docpipeline.config;
 
-import java.net.URI;
 import java.util.*;
 
 /**
@@ -26,9 +25,8 @@ public final class ResourceCoordinator {
     private final Map<String, Bucket> buckets = new HashMap<>();
     private final EnumMap<Reason, Long> deferrals = new EnumMap<>(Reason.class);
 
-    public ResourceCoordinator(WorkflowConfig config, Set<URI> allowedEndpoints,
-                               Set<WorkflowConfig.Backend> availableBackends) {
-        config.validate(allowedEndpoints, availableBackends);
+    public ResourceCoordinator(WorkflowConfig config, WorkflowConfig.DeploymentPolicy policy) {
+        config.validate(policy);
         this.config = config;
         maxWindow = Math.min(config.maxWorkers(), config.dispatchWindow());
         window = Math.min(1, maxWindow);
@@ -100,6 +98,15 @@ public final class ResourceCoordinator {
          * Denial requires defer/retry via the caller; no sleeping or hidden queue.
          * Caller MUST close the permit after transport completion/cancellation.
          */
+        /** Resolve model aliases through the validated configuration, not a
+         * caller-selected physical resource. Only models declared for the stage
+         * may be used. This still requires wiring to the actual transport. */
+        public RequestAdmission tryStartModelRequest(String model) {
+            if (!config.steps().get(stage).models().contains(model))
+                throw new IllegalArgumentException("model not declared for stage");
+            return tryStartRequest(config.models().get(model).resource());
+        }
+
         public RequestAdmission tryStartRequest(String resource) {
             synchronized (ResourceCoordinator.this) {
                 Integer limit = limits.get(resource);

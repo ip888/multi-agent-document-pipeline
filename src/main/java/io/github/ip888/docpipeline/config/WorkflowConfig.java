@@ -5,8 +5,9 @@ import java.util.*;
 
 /**
  * Versioned workflow configuration contract. Validation is pure and never connects
- * to a provider or resolves a secret. Supply the endpoint/backend allowlists from
- * trusted deployment policy, not from the submitted workflow.
+ * to a provider or resolves a secret. Supply pool identities, resource ceilings
+ * and available backends from trusted deployment policy, never from the workflow.
+ * Different approved endpoint aliases may map to the same physical pool.
  * This is a preflight contract, not yet a YAML binder or runtime scheduler.
  */
 public record WorkflowConfig(int version, String inputSchema, Backend backend,
@@ -27,6 +28,22 @@ public record WorkflowConfig(int version, String inputSchema, Backend backend,
             permits = Map.copyOf(permits);
         }
     }
+    /** Deployment operator assigns physical pool IDs; URI equality is not a
+     * discovery mechanism. The runtime must enforce ceilings across workflows. */
+    public record DeploymentPolicy(Map<URI, String> inferencePools,
+            Map<String, Budget> resourceCeilings, Set<Backend> availableBackends) {
+        public DeploymentPolicy {
+            inferencePools = Map.copyOf(inferencePools);
+            resourceCeilings = Map.copyOf(resourceCeilings);
+            availableBackends = Set.copyOf(availableBackends);
+            for (var entry : inferencePools.entrySet()) {
+                require(safeEndpoint(entry.getKey()) && id(entry.getValue())
+                        && resourceCeilings.containsKey(entry.getValue()),
+                        "deployment policy: invalid endpoint or unmapped pool ceiling");
+            }
+        }
+    }
+
     public record Preflight(Map<String, Long> upperBoundDemand, List<String> warnings) {
         public Preflight {
             upperBoundDemand = Map.copyOf(upperBoundDemand);
@@ -40,10 +57,11 @@ public record WorkflowConfig(int version, String inputSchema, Backend backend,
         steps = Map.copyOf(steps);
     }
 
-    public Preflight validate(Set<URI> allowedEndpoints, Set<Backend> availableBackends) {
+    public Preflight validate(DeploymentPolicy policy) {
+        Objects.requireNonNull(policy, "deployment policy required");
         require(version == 1, "version: expected 1");
         require(id(inputSchema), "inputSchema: invalid identifier");
-        require(backend != null && availableBackends.contains(backend), "backend: unavailable");
+        require(backend != null && policy.availableBackends.contains(backend), "backend: unavailable");
         require(maxWorkers >= 1 && maxWorkers <= 256, "maxWorkers: expected 1..256");
         require(dispatchWindow >= 1 && dispatchWindow <= 256, "dispatchWindow: expected 1..256");
         require(!resources.isEmpty() && resources.size() <= 64, "resources: expected 1..64 entries");
@@ -58,12 +76,20 @@ public record WorkflowConfig(int version, String inputSchema, Backend backend,
             require(b.burst >= 1 && b.burst <= b.requestsPerMinute, "resource " + name + ": invalid burst");
             require(b.timeoutMillis >= 1 && b.timeoutMillis <= 900_000, "resource " + name + ": timeoutMillis 1..900000");
             require(b.retries >= 0 && b.retries <= 5, "resource " + name + ": retries 0..5");
+            Budget ceiling = policy.resourceCeilings.get(name);
+            require(ceiling != null, "resource " + name + ": not authorized by deployment policy");
+            require(b.concurrency <= ceiling.concurrency
+                    && b.requestsPerMinute <= ceiling.requestsPerMinute && b.burst <= ceiling.burst
+                    && b.timeoutMillis <= ceiling.timeoutMillis && b.retries <= ceiling.retries,
+                    "resource " + name + ": exceeds deployment ceiling");
         });
         models.forEach((name, m) -> {
             require(id(name) && id(m.provider) && m.kind != null && m.model != null
                     && m.model.matches("[A-Za-z0-9._:/-]{1,128}"), "model: invalid identifier or type");
-            require(safeEndpoint(m.endpoint) && allowedEndpoints.contains(m.endpoint),
+            require(safeEndpoint(m.endpoint) && policy.inferencePools.containsKey(m.endpoint),
                     "model " + name + ": endpoint not allowed by deployment policy");
+            require(policy.inferencePools.get(m.endpoint).equals(m.resource),
+                    "model " + name + ": resource must match deployment-assigned inference pool");
             require(m.secretRef == null || m.secretRef.matches("env:[A-Z_][A-Z0-9_]{0,127}"),
                     "model " + name + ": only env:NAME secret references supported");
             require(resources.containsKey(m.resource), "model " + name + ": unknown resource");

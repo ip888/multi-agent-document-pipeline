@@ -24,7 +24,7 @@ class WorkflowConfigTest {
                       "analyze", step("summary.v1", "analysis.v1", Set.of("ingest")));
     }
     private static Preflight validate(WorkflowConfig c) {
-        return c.validate(Set.of(LOCAL), Set.of(Backend.LOCAL));
+        return c.validate(new DeploymentPolicy(Map.of(LOCAL, "llm"), BUDGETS, Set.of(Backend.LOCAL)));
     }
 
     @Test void sharedModelBudgetIsNotMultipliedByWorkerCount() {
@@ -81,6 +81,57 @@ class WorkflowConfigTest {
         assertEquals(2, c.steps().size());
         assertThrows(UnsupportedOperationException.class, () -> c.steps().clear());
         validate(c);
+    }
+
+    @Test void deploymentAliasesCannotMultiplyPhysicalPoolBudget() {
+        URI alias = URI.create("http://localhost:11434");
+        var policy = new DeploymentPolicy(Map.of(LOCAL, "llm", alias, "llm"),
+                BUDGETS, Set.of(Backend.LOCAL));
+        var models = new HashMap<>(MODELS);
+        models.put("embedding", new Model(Kind.EMBEDDING, "ollama", "nomic-embed-text",
+                alias, null, "llm", 1024));
+        var steps = Map.of("a", new Step("document.v1", "summary.v1", Set.of(),
+                Set.of("chat"), Map.of("llm", 1), 2),
+                "b", new Step("document.v1", "summary.v1", Set.of(),
+                Set.of("embedding"), Map.of("llm", 1), 2));
+        assertEquals(4L, config(steps, models).validate(policy).upperBoundDemand().get("llm").longValue());
+        models.put("embedding", new Model(Kind.EMBEDDING, "ollama", "nomic-embed-text",
+                alias, null, "db", 1024));
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> config(steps, models).validate(policy)).getMessage().contains("deployment-assigned"));
+    }
+
+    @Test void distinctDeploymentPoolsKeepIndependentDemand() {
+        URI other = URI.create("http://127.0.0.1:11435");
+        var budgets = new HashMap<>(BUDGETS);
+        budgets.put("llm2", BUDGETS.get("llm"));
+        var models = new HashMap<>(MODELS);
+        models.put("embedding", new Model(Kind.EMBEDDING, "ollama", "nomic-embed-text",
+                other, null, "llm2", 1024));
+        var steps = Map.of("a", new Step("document.v1", "summary.v1", Set.of(),
+                Set.of("chat"), Map.of("llm", 1), 2),
+                "b", new Step("document.v1", "summary.v1", Set.of(),
+                Set.of("embedding"), Map.of("llm2", 1), 2));
+        var c = new WorkflowConfig(1, "document.v1", Backend.LOCAL, 4, 16, budgets, models, steps);
+        var p = new DeploymentPolicy(Map.of(LOCAL, "llm", other, "llm2"), budgets, Set.of(Backend.LOCAL));
+        assertEquals(Map.of("llm", 2L, "llm2", 2L), c.validate(p).upperBoundDemand());
+        assertTrue(c.validate(p).warnings().isEmpty());
+    }
+
+    @Test void unauthorizedResourcesAndInflatedBudgetsFailClosed() {
+        var policy = new DeploymentPolicy(Map.of(LOCAL, "llm"), BUDGETS, Set.of(Backend.LOCAL));
+        for (var budgets : List.of(
+                Map.of("llm", new Budget(3, 60, 2, 120000, 2), "db", BUDGETS.get("db")),
+                Map.of("llm", BUDGETS.get("llm"), "db", BUDGETS.get("db"),
+                        "extra", BUDGETS.get("llm")))) {
+            var c = new WorkflowConfig(1, "document.v1", Backend.LOCAL, 4, 16, budgets, MODELS, validSteps());
+            assertThrows(IllegalArgumentException.class, () -> c.validate(policy));
+        }
+    }
+
+    @Test void policyCannotMapEndpointToMissingCeiling() {
+        assertThrows(IllegalArgumentException.class, () ->
+                new DeploymentPolicy(Map.of(LOCAL, "missing"), BUDGETS, Set.of(Backend.LOCAL)));
     }
 
     @Test void oversizedFanOutIsRejected() {
