@@ -79,6 +79,12 @@ public final class SourceInvoiceCheck {
         }
     }
 
+    /** Source-grounded payment notice for the narrow reconciled PDF format, not a ledger balance. */
+    public static java.util.Optional<String> paidReceiptDraft(List<DocumentRecord> documents, Analysis analysis) {
+        if (!check(documents, analysis).isEmpty()) return java.util.Optional.empty();
+        return PdfChargeTableCheck.paidReceiptDraft(documents, analysis);
+    }
+
     private static BigDecimal decimal(String text) {
         if (!text.matches("-?[0-9]{1,15}(\\.[0-9]{1,6})?")) throw new IllegalArgumentException();
         return new BigDecimal(text);

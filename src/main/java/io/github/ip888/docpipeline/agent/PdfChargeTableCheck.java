@@ -26,7 +26,7 @@ final class PdfChargeTableCheck {
     private record Charge(String item, BigDecimal quantity, BigDecimal price, BigDecimal amount) {}
     private record SourceCharge(Charge charge, String unit) {}
     private record Table(Map<Charge, Integer> rows, Map<SourceCharge, Integer> sourceRows,
-            BigDecimal total, BigDecimal due, String invoiceId, String receiptId) {}
+            BigDecimal total, BigDecimal due, BigDecimal paid, String invoiceId, String receiptId) {}
     private static final Pattern INVOICE = Pattern.compile("Invoice ([A-Za-z0-9-]{1,80})");
     private static final Pattern RECEIPT = Pattern.compile("Receipt #([A-Za-z0-9-]{1,80})");
     private static final Pattern INVOICE_REFERENCE = Pattern.compile("Invoice number: ([A-Za-z0-9-]{1,80})");
@@ -84,6 +84,33 @@ final class PdfChargeTableCheck {
         } catch (IllegalArgumentException | NullPointerException ex) {
             return List.of("Recognized PDF charge table is malformed, incomplete or unsupported");
         }
+    }
+
+    /**
+     * A verified receipt proves the document states a payment, not the live ledger balance.
+     * Retain the invoice's original due separately; never generate another payment request
+     * from the historical field. Only supported, fully reconciled PDFs reach this branch.
+     */
+    static java.util.Optional<String> paidReceiptDraft(List<DocumentRecord> documents, Analysis analysis) {
+        if (!check(documents, analysis).isEmpty()) return java.util.Optional.empty();
+        var tables = documents.stream().filter(d -> "PDF".equals(d.sourceType()))
+                .map(d -> read(d.content())).toList();
+        var receipt = tables.stream().filter(t -> t.paid() != null).findFirst();
+        if (receipt.isEmpty()) return java.util.Optional.empty();
+        Table paid = receipt.get();
+        var invoice = tables.stream().filter(t -> t.due() != null).findFirst();
+        String historical = invoice.map(t -> "Original invoice amount due (historical): USD "
+                + t.due().toPlainString() + "\n").orElse("");
+        String draft = "Subject: Receipt payment evidence for invoice " + paid.invoiceId() + "\n\n"
+                + "Receipt " + paid.receiptId() + " states amount paid: USD "
+                + paid.paid().toPlainString() + ".\n"
+                + historical
+                + "The verified receipt records full payment of the source charges. "
+                + "Current ledger balance has not been verified. Do not initiate another payment "
+                + "based on these documents; reconcile against the accounting ledger.\n";
+        if (analysis.anomalies() != null && !analysis.anomalies().isEmpty())
+            draft += "Additional analysis anomalies require finance review.\n";
+        return java.util.Optional.of(draft);
     }
 
     private static Table read(String content) {
@@ -157,7 +184,7 @@ final class PdfChargeTableCheck {
                 || (due != null && total.compareTo(due) != 0)
                 || (paid != null && total.compareTo(paid) != 0))
             throw new IllegalArgumentException();
-        return new Table(rows, sourceRows, total, due, invoiceId, receiptId);
+        return new Table(rows, sourceRows, total, due, paid, invoiceId, receiptId);
     }
 
     private static Charge charge(String name, BigDecimal qty, BigDecimal price, BigDecimal amount) {

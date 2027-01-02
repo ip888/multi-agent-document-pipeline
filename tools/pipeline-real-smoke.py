@@ -105,7 +105,12 @@ def receipt():
                            Decimal(str(item["unitPrice"])), Decimal(str(item["amount"])))
                           for item in analysis["lineItems"])
     check(actual_rows == expected_rows, "Receipt source tuple mismatch")
-    check(Decimal(str(analysis["statedAmountDue"])) == Decimal("23.42"), "Incorrect receipt due")
+    check(Decimal(str(analysis["statedAmountDue"])) == Decimal("23.42"), "Incorrect historical invoice due")
+    draft = state.get("emailDraft") or ""
+    check("states amount paid: USD 23.42" in draft, "Missing verified receipt payment evidence")
+    check("Original invoice amount due (historical): USD 23.42" in draft, "Historical due not distinguished")
+    check("Current ledger balance has not been verified" in draft, "Unverified ledger balance")
+    check("Do not initiate another payment" in draft, "Missing duplicate payment guard")
     check(bool(state.get("emailDraft", "").strip()), "No draft generated")
     check(state["emailSent"] is False, "Expected dry run")
     print(f"PASS: real multi-agent receipt, 5 line amounts, total USD 23.42, approved review, draft only; elapsed={time.monotonic()-started:.3f}s")

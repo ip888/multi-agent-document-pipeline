@@ -140,6 +140,24 @@ class PdfChargeTableCheckTest {
         }
     }
 
+    @Test void matchedPaidReceiptDraftSeparatesHistoricalDueFromLedgerBalance() throws Exception {
+        var records = realFixture();
+        var draft = SourceInvoiceCheck.paidReceiptDraft(records, analysis(LINES)).orElseThrow();
+        assertTrue(draft.contains("Receipt 4100-2291 states amount paid: USD 23.42"));
+        assertTrue(draft.contains("Original invoice amount due (historical): USD 23.42"));
+        assertTrue(draft.contains("Current ledger balance has not been verified"));
+        assertTrue(draft.contains("Do not initiate another payment"));
+        var invoice = records.stream().filter(r -> "PDF".equals(r.sourceType())
+                && r.content().contains("Invoice CC8F3K2Q-0008")).findFirst().orElseThrow();
+        assertTrue(SourceInvoiceCheck.paidReceiptDraft(List.of(invoice), analysis(LINES)).isEmpty());
+        var receipt = records.stream().filter(r -> "PDF".equals(r.sourceType())
+                && r.content().contains("Receipt #4100-2291")).findFirst().orElseThrow();
+        var receiptOnly = SourceInvoiceCheck.paidReceiptDraft(List.of(receipt),
+                new Analysis(LINES, d("23.42"), null, List.of())).orElseThrow();
+        assertFalse(receiptOnly.contains("Original invoice amount due"));
+        assertTrue(SourceInvoiceCheck.paidReceiptDraft(records, analysis(LINES.subList(0, 4))).isEmpty());
+    }
+
     @Test void recognizedIncompleteTableFailsClosed() {
         var r = new DocumentRecord("test", "PDF", "input.pdf", "test",
                 "Description Qty x Unit price Amount\nService 1 mo x $2.00 $2.00\n", Map.of());
