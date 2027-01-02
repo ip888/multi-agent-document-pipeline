@@ -96,6 +96,31 @@ def structured_invoice():
         time.sleep(2)
     else:
         raise RuntimeError("Structured invoice acceptance deadline")
+    # Log only the explicit synthetic CI fixture's terminal evidence, never raw
+    # prompts, arbitrary document content or the complete application state.
+    analysis_evidence = state.get("analysis") or {}
+    def bounded(value):
+        return str(value)[:512]
+    evidence = {
+        "run_id": run_id, "stage": state.get("stage"),
+        "failed_stage": state.get("failedStage"),
+        "error": bounded(state.get("error")),
+        "reviews": [
+            {k: bounded(v) for k, v in review.items()
+             if k in ("approved", "reason", "feedback", "issues", "comments", "critique")}
+            for review in (state.get("reviews") or [])[:5]
+        ],
+        "expected": [list(map(str, row)) for row in expected.elements()],
+        "actual": [{k: bounded(item.get(k)) for k in ("item", "quantity", "unitPrice", "amount")}
+                   for item in (analysis_evidence.get("lineItems") or [])[:100]],
+        "expected_total": str(total),
+        "actual_total": bounded(analysis_evidence.get("statedTotal")),
+        "actual_due": bounded(analysis_evidence.get("statedAmountDue")),
+        "draft_present": bool((state.get("emailDraft") or "").strip()),
+        "email_sent": state.get("emailSent"),
+        "elapsed_seconds": round(time.monotonic()-started, 3),
+    }
+    print("STRUCTURED_SYNTHETIC_EVIDENCE " + json.dumps(evidence, ensure_ascii=True), flush=True)
     check(state["stage"] == "COMPLETED", "Structured invoice did not pass final review")
     check(state["reviews"] and state["reviews"][-1]["approved"] is True, "Review missing")
     analysis = state["analysis"]
