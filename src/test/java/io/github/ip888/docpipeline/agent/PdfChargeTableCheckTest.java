@@ -158,6 +158,25 @@ class PdfChargeTableCheckTest {
         assertTrue(SourceInvoiceCheck.paidReceiptDraft(records, analysis(LINES.subList(0, 4))).isEmpty());
     }
 
+    @Test void paidReceiptEvidenceIsTypedAndDoesNotAssertCurrentPayable() throws Exception {
+        var records = realFixture();
+        var evidence = SourceInvoiceCheck.paidReceiptEvidence(records, analysis(LINES)).orElseThrow();
+        assertEquals("CC8F3K2Q-0008", evidence.invoiceId());
+        assertEquals("4100-2291", evidence.receiptId());
+        assertEquals("USD", evidence.currency());
+        assertEquals(0, d("23.42").compareTo(evidence.sourceStatedAmountPaid()));
+        assertEquals(0, d("23.42").compareTo(evidence.historicalInvoiceAmountDue()));
+        assertEquals("UNVERIFIED", evidence.currentPayableStatus());
+        assertFalse(evidence.paymentActionAllowed());
+        assertTrue(SourceInvoiceCheck.paidReceiptEvidence(records, analysis(LINES.subList(0, 4))).isEmpty());
+        var receipt = records.stream().filter(r -> "PDF".equals(r.sourceType())
+                && r.content().contains("Receipt #4100-2291")).findFirst().orElseThrow();
+        var only = SourceInvoiceCheck.paidReceiptEvidence(List.of(receipt),
+                new Analysis(LINES, d("23.42"), null, List.of())).orElseThrow();
+        assertNull(only.historicalInvoiceAmountDue());
+        assertFalse(only.paymentActionAllowed());
+    }
+
     @Test void recognizedIncompleteTableFailsClosed() {
         var r = new DocumentRecord("test", "PDF", "input.pdf", "test",
                 "Description Qty x Unit price Amount\nService 1 mo x $2.00 $2.00\n", Map.of());

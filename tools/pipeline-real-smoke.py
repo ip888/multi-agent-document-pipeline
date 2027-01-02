@@ -67,7 +67,12 @@ def terminal_evidence(label, state, expected, total, started):
                    for item in (analysis.get("lineItems") or [])[:100]],
         "expected_total": str(total),
         "actual_total": bounded(analysis.get("statedTotal")),
-        "actual_due": bounded(analysis.get("statedAmountDue")),
+        "source_stated_amount_due": bounded(analysis.get("statedAmountDue")),
+        "paid_receipt_evidence": {k: bounded(v) for k, v in
+                                  (state.get("paidReceiptEvidence") or {}).items()
+                                  if k in ("invoiceId", "receiptId", "currency", "sourceStatedAmountPaid",
+                                           "historicalInvoiceAmountDue", "currentPayableStatus",
+                                           "paymentActionAllowed")},
         "draft_present": bool((state.get("emailDraft") or "").strip()),
         "email_sent": state.get("emailSent"),
         "elapsed_seconds": round(time.monotonic() - started, 3),
@@ -106,6 +111,14 @@ def receipt():
                           for item in analysis["lineItems"])
     check(actual_rows == expected_rows, "Receipt source tuple mismatch")
     check(Decimal(str(analysis["statedAmountDue"])) == Decimal("23.42"), "Incorrect historical invoice due")
+    evidence = state.get("paidReceiptEvidence") or {}
+    check(evidence.get("invoiceId") == "CC8F3K2Q-0008" and evidence.get("receiptId") == "4100-2291",
+          "Incorrect source payment references")
+    check(evidence.get("currency") == "USD", "Incorrect payment currency")
+    check(Decimal(str(evidence.get("sourceStatedAmountPaid"))) == Decimal("23.42"), "Incorrect source payment")
+    check(Decimal(str(evidence.get("historicalInvoiceAmountDue"))) == Decimal("23.42"), "Incorrect historical due evidence")
+    check(evidence.get("currentPayableStatus") == "UNVERIFIED"
+          and evidence.get("paymentActionAllowed") is False, "Unexpected payment authorization")
     draft = state.get("emailDraft") or ""
     check("states amount paid: USD 23.42" in draft, "Missing verified receipt payment evidence")
     check("Original invoice amount due (historical): USD 23.42" in draft, "Historical due not distinguished")
@@ -151,6 +164,7 @@ def structured_invoice():
     check(actual == expected, "Structured invoice source mismatch")
     check(Decimal(str(analysis["statedTotal"])) == total, "Wrong total")
     check(Decimal(str(analysis["statedAmountDue"])) == total, "Wrong amount due")
+    check(state.get("paidReceiptEvidence") is None, "Invoice must not claim receipt payment evidence")
     check(bool(state.get("emailDraft", "").strip()), "Missing report draft")
     print(f"PASS: structured real-model invoice, exact item/quantity/price/amount multiset, totals and review, no email; elapsed={time.monotonic()-started:.3f}s")
 

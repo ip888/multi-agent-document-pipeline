@@ -79,10 +79,35 @@ public final class SourceInvoiceCheck {
         }
     }
 
-    /** Source-grounded payment notice for the narrow reconciled PDF format, not a ledger balance. */
-    public static java.util.Optional<String> paidReceiptDraft(List<DocumentRecord> documents, Analysis analysis) {
+    /** Document claims, not authenticated bank or accounting-ledger evidence. */
+    public record PaidReceiptEvidence(String invoiceId, String receiptId, String currency,
+            BigDecimal sourceStatedAmountPaid, BigDecimal historicalInvoiceAmountDue,
+            String currentPayableStatus, boolean paymentActionAllowed) {}
+
+    public static java.util.Optional<PaidReceiptEvidence> paidReceiptEvidence(
+            List<DocumentRecord> documents, Analysis analysis) {
         if (!check(documents, analysis).isEmpty()) return java.util.Optional.empty();
-        return PdfChargeTableCheck.paidReceiptDraft(documents, analysis);
+        return PdfChargeTableCheck.paidReceiptEvidence(documents, analysis);
+    }
+
+    public static java.util.Optional<String> paidReceiptDraft(List<DocumentRecord> documents, Analysis analysis) {
+        return paidReceiptEvidence(documents, analysis).map(e -> renderPaidReceiptDraft(e, analysis));
+    }
+
+    public static String renderPaidReceiptDraft(PaidReceiptEvidence paid, Analysis analysis) {
+        String historical = paid.historicalInvoiceAmountDue() == null ? ""
+                : "Original invoice amount due (historical): USD "
+                    + paid.historicalInvoiceAmountDue().toPlainString() + "\n";
+        String draft = "Subject: Receipt payment evidence for invoice " + paid.invoiceId() + "\n\n"
+                + "Receipt " + paid.receiptId() + " states amount paid: USD "
+                + paid.sourceStatedAmountPaid().toPlainString() + ".\n"
+                + historical
+                + "The verified receipt records full payment of the source charges. "
+                + "Current ledger balance has not been verified. Do not initiate another payment "
+                + "based on these documents; reconcile against the accounting ledger.\n";
+        if (analysis.anomalies() != null && !analysis.anomalies().isEmpty())
+            draft += "Additional analysis anomalies require finance review.\n";
+        return draft;
     }
 
     private static BigDecimal decimal(String text) {

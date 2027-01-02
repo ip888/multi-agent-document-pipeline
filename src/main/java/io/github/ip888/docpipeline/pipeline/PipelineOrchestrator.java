@@ -131,7 +131,9 @@ public class PipelineOrchestrator {
                 yield Stage.ANALYZE;
             }
             case WRITE_EMAIL -> {
-                run.setEmailDraft(SourceInvoiceCheck.paidReceiptDraft(run.getDocuments(), run.getAnalysis())
+                var payment = SourceInvoiceCheck.paidReceiptEvidence(run.getDocuments(), run.getAnalysis());
+                run.setPaidReceiptEvidence(payment.orElse(null));
+                run.setEmailDraft(payment.map(e -> SourceInvoiceCheck.renderPaidReceiptDraft(e, run.getAnalysis()))
                         .orElseGet(() -> editorAgent.writeEmail(run.getSummary(), run.getAnalysis().toMarkdown(),
                                 run.getReviews().getLast())));
                 yield Stage.NOTIFY;

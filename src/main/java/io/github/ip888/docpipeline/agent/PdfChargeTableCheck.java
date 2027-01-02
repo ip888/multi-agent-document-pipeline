@@ -91,26 +91,19 @@ final class PdfChargeTableCheck {
      * Retain the invoice's original due separately; never generate another payment request
      * from the historical field. Only supported, fully reconciled PDFs reach this branch.
      */
-    static java.util.Optional<String> paidReceiptDraft(List<DocumentRecord> documents, Analysis analysis) {
+    static java.util.Optional<SourceInvoiceCheck.PaidReceiptEvidence> paidReceiptEvidence(
+            List<DocumentRecord> documents, Analysis analysis) {
         if (!check(documents, analysis).isEmpty()) return java.util.Optional.empty();
         var tables = documents.stream().filter(d -> "PDF".equals(d.sourceType()))
                 .map(d -> read(d.content())).toList();
         var receipt = tables.stream().filter(t -> t.paid() != null).findFirst();
         if (receipt.isEmpty()) return java.util.Optional.empty();
         Table paid = receipt.get();
-        var invoice = tables.stream().filter(t -> t.due() != null).findFirst();
-        String historical = invoice.map(t -> "Original invoice amount due (historical): USD "
-                + t.due().toPlainString() + "\n").orElse("");
-        String draft = "Subject: Receipt payment evidence for invoice " + paid.invoiceId() + "\n\n"
-                + "Receipt " + paid.receiptId() + " states amount paid: USD "
-                + paid.paid().toPlainString() + ".\n"
-                + historical
-                + "The verified receipt records full payment of the source charges. "
-                + "Current ledger balance has not been verified. Do not initiate another payment "
-                + "based on these documents; reconcile against the accounting ledger.\n";
-        if (analysis.anomalies() != null && !analysis.anomalies().isEmpty())
-            draft += "Additional analysis anomalies require finance review.\n";
-        return java.util.Optional.of(draft);
+        var historicalDue = tables.stream().filter(t -> t.due() != null)
+                .map(Table::due).findFirst().orElse(null);
+        return java.util.Optional.of(new SourceInvoiceCheck.PaidReceiptEvidence(
+                paid.invoiceId(), paid.receiptId(), "USD", paid.paid(), historicalDue,
+                "UNVERIFIED", false));
     }
 
     private static Table read(String content) {
